@@ -104,6 +104,32 @@ func TestSaveStateTruncatesError(t *testing.T) {
 	}
 }
 
+// A settings.json from a build that ships more languages reads as "not chosen" here
+// (the window asks again) instead of failing the whole file; writing one is refused.
+func TestSettingsGUILanguage(t *testing.T) {
+	const base = `{"version":1,"dataDir":"C:\\x","diskSizeBytes":68719476736`
+	for _, tc := range []struct{ in, want string }{
+		{``, ""},
+		{`,"guiLanguage":"auto"`, GUILanguageAuto},
+		{`,"guiLanguage":"en"`, "en"},
+		{`,"guiLanguage":"ja"`, "ja"},
+		{`,"guiLanguage":"ko"`, "ko"},
+		{`,"guiLanguage":"zh-Hans"`, ""},
+		{`,"guiLanguage":"JA"`, ""},
+		{`,"guiLanguage":"pseudo"`, ""},
+	} {
+		s, err := ParseSettings([]byte(base + tc.in + `}`))
+		if err != nil || s.GUILanguage != tc.want {
+			t.Errorf("%s: got %+v, %v; want language %q", tc.in, s, err, tc.want)
+		}
+	}
+	l := Layout{Home: testDir(t)}
+	s := &Settings{DataDir: l.Home, DiskSize: 64 << 30, GUILanguage: "zh-Hans"}
+	if err := SaveSettings(l, s); err == nil {
+		t.Fatal("saved an unknown GUI language")
+	}
+}
+
 func TestSettings(t *testing.T) {
 	l := Layout{Home: testDir(t)}
 	if _, err := LoadSettings(l); !errors.Is(err, os.ErrNotExist) {

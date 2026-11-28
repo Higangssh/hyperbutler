@@ -57,7 +57,7 @@ func cmdGUI(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("gui", stderr)
 	var o guiOptions
 	fs.BoolVar(&o.wait, "wait", false, "run the window in this process and return when it closes (default: start it and return at once)")
-	fs.StringVar(&o.lang, "lang", "", `the window's language this time: en, ko, or "pseudo" for layout checks (default: gui.language, then Windows)`)
+	fs.StringVar(&o.lang, "lang", "", "the window's language this time: "+strings.Join(i18n.Languages(), ", ")+`, or "pseudo" for layout checks (default: gui.language, then Windows)`)
 	fs.StringVar(&o.imageDir, "image-dir", "", "the guest image for a start from the window (default: the one the engine ran last, then the image folder next to hyperbutler.exe)")
 	fs.StringVar(&o.data, "data", "", `the window's browser profile (default: "gui" in the state directory)`)
 	fs.BoolVar(&o.reportPaint, "report-paint", false, "print a line at the first paint (bench/footprint)")

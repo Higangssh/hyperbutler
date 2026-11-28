@@ -32,7 +32,7 @@ The window is `hyperbutler gui`, a command of `hyperbutler.exe`, not a second
 
 From a shell, `hyperbutler gui` starts `hyperbutler gui --wait` detached and returns, so
 the prompt comes back; `--wait` runs the window in the calling process (bench/footprint
-uses it). `--lang en|ko|pseudo` overrides the language for one run; `--image-dir` is the
+uses it). `--lang en|ja|ko|pseudo` overrides the language for one run; `--image-dir` is the
 guest image for a start from the window.
 
 Packages:
@@ -43,7 +43,7 @@ Packages:
 | `internal/gui/app` | the Win32 window, the kill-on-close job, serving the page from memory, the clipboard and Explorer helpers |
 | `internal/gui/bridge` | the page's requests: decoding, checks, the dispatcher, the views; the `Host` interface |
 | `internal/gui/web` | `index.html`, `app.css`, `app.js`, the icons, the CSP |
-| `internal/gui/i18n` | the message catalog (`messages/en.json`, `ko.json`), language choice, the pseudo-locale |
+| `internal/gui/i18n` | the message catalog (`messages/en.json`, `ja.json`, `ko.json`), language choice, the pseudo-locale |
 | `internal/schema` | the `--json` documents the CLI prints and the window reads (moved from `package main`) |
 | `internal/dockerapi` | the one Docker API client: the CLI, `hyperbutler mcp`, `hyperbutler import` and the window share it, with its name checks and log helpers |
 | `cmd/hyperbutler/gui_windows.go` | `hyperbutler gui` and the `Host` implementation |
@@ -303,12 +303,12 @@ until then `hyperbutler import --from-desktop --container` is the way.
 
 Every string is in `internal/gui/i18n/messages/<lang>.json`, keyed, whole sentences with
 `{name}` placeholders and CLDR plural forms (`key#one`, `key#other`). English is the
-source, Korean ships too. The language follows the Windows display languages
-(`GetUserPreferredUILanguages`) unless `gui.language` (auto, en, ko) says otherwise.
+source; Japanese and Korean ship too. The language follows the Windows display languages
+(`GetUserPreferredUILanguages`) unless `gui.language` (auto, en, ja, ko) says otherwise.
 
 **Asked once.** While nobody chose a language, the first thing the window shows is a
 small picker: each language named in itself (`language.name` in its own catalog:
-English, 한국어), the Windows display language preselected, one Continue button. The
+English, 日本語, 한국어), the Windows display language preselected, one Continue button. The
 picker's title and button switch to the language pointed at (the host sends the
 `i18n.PickerKeys` texts of every language in `init`), so it speaks it before anything is
 saved. Continue is an ordinary `config.set gui.language`; the answer carries the new
@@ -318,14 +318,16 @@ once: the page redraws, and the host's own texts (title, close note, message box
 follow through `bridge.Options.OnLanguage`.
 
 "Chosen" is kept in the value itself, apart from "follow Windows": `guiLanguage` in
-settings.json is `en`, `ko`, `auto` (chosen: follow Windows) or absent (not chosen yet:
+settings.json is `en`, `ja`, `ko`, `auto` (chosen: follow Windows) or absent (not chosen yet:
 follow Windows and ask). `config set gui.language auto` and the picker store a value;
 `config unset gui.language` goes back to absent, so the next window asks again. A
 settings.json written by a CLI `start` or `config set` before the window first opened
 has no language, so the window still asks; the answer is in settings.json and every
 later write keeps it. The bridge refuses any `gui.language` value from the page other
 than exactly `auto` or a shipped language (HB-CFG-001) before the host sees it, and
-`config set` and settings.json validation refuse it again. The first-run screen now
+`config set` refuses it again. A settings.json naming a language this build does not
+ship, as one written by a later build can, is read as not chosen, so the window asks
+again instead of refusing the whole file. The first-run screen now
 follows `status.firstStart` (no data disk and no state.json yet) rather than whether
 settings.json exists, since the picker creates that file.
 
