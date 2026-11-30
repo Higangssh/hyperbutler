@@ -80,6 +80,11 @@ func FuzzDeadline(f *testing.F) {
 	})
 }
 
+// stallTimeout is how long transfer waits for the next byte before calling the
+// connection stuck. It bounds a stall, not the whole transfer: tiny chunks on a busy
+// machine can take far longer than this end to end (see fuzzSizes).
+const stallTimeout = 10 * time.Second
+
 // transfer writes data to w in chunks of wchunk bytes, half-closes, and reads it back
 // from r with a buffer of rchunk bytes.
 func transfer(t *testing.T, w, r net.Conn, data []byte, wchunk, rchunk int) {
@@ -97,10 +102,10 @@ func transfer(t *testing.T, w, r net.Conn, data []byte, wchunk, rchunk int) {
 		}
 		errc <- w.(interface{ CloseWrite() error }).CloseWrite()
 	}()
-	_ = r.SetReadDeadline(time.Now().Add(10 * time.Second))
 	var got bytes.Buffer
 	buf := make([]byte, rchunk)
 	for {
+		_ = r.SetReadDeadline(time.Now().Add(stallTimeout))
 		n, err := r.Read(buf)
 		got.Write(buf[:n])
 		if errors.Is(err, io.EOF) {
@@ -118,14 +123,20 @@ func transfer(t *testing.T, w, r net.Conn, data []byte, wchunk, rchunk int) {
 	}
 }
 
+// maxTransferOps caps the reads (or writes) one fuzz transfer may take. Each is a
+// syscall, and with one- or two-byte chunks an uncapped 4 MiB input means millions of
+// them: minutes per input on a loaded CI runner, which starves the fuzzer.
+const maxTransferOps = 1 << 17
+
 func fuzzSizes(data []byte, wchunk, rchunk uint16, repeat uint8) ([]byte, int, int) {
 	if r := int(repeat % 16); r > 1 {
 		data = bytes.Repeat(data, r*1024)
 	}
-	if len(data) > 4<<20 {
-		data = data[:4<<20]
+	wc, rc := int(wchunk)+1, int(rchunk)+1
+	if limit := min(4<<20, min(wc, rc)*maxTransferOps); len(data) > limit {
+		data = data[:limit]
 	}
-	return data, int(wchunk) + 1, int(rchunk) + 1
+	return data, wc, rc
 }
 
 // FuzzPipeTransfer: any data, written and read in any chunk sizes over a message-type

@@ -1,0 +1,6 @@
+go test fuzz v1
+[]byte("hel\x13UG\xb8\xc3\x10lo")
+uint16(1)
+uint16(0)
+byte('\x1f')
+bool(false)
