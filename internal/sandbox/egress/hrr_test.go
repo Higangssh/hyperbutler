@@ -181,7 +181,11 @@ func TestStackHelloRetryRealClientSucceeds(t *testing.T) {
 		ServerName:         stackName,
 		InsecureSkipVerify: true,
 		MinVersion:         tls.VersionTLS13,
-		CurvePreferences:   []tls.CurveID{tls.X25519, tls.CurveP521},
+		// crypto/tls ignores this order and sends a key share for the first of these in
+		// its own order. Go 1.27.5 moved P-521 ahead of X25519 there, but the ML-KEM
+		// hybrids sort first in every version, so the share is X25519MLKEM768 and the
+		// server, which wants P-521, has to ask again.
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.CurveP521},
 	})
 	if err := tc.Handshake(); err != nil {
 		t.Fatalf("handshake through the stack: %v", err)
