@@ -512,6 +512,15 @@ soak runs separately and its result goes here.
   check of docker's own credential helpers.
 - [ ] REQ-PLAT-005 (from the second release on): upgrading from every release since the
   last minor keeps images, volumes and containers.
+- [ ] REQ-API-001, REQ-API-002 ([ADR 0012](adr/0012-conformance-runs-on-a-local-schedule.md)):
+  the nightly conformance run (`bench/conformance`) passed on the release commit, or on an
+  earlier `main` commit after which only `docs/`, `bench/`, `.github/`, `*.md` and
+  `*_test.go` files changed. A change to `go.mod`, `dist/clients.lock` or anything the
+  binaries or the guest image are built from needs a new run (`Start-ScheduledTask
+  hb-conformance`). The run
+  is in `%USERPROFILE%\hb-conformance\results\last-pass.json`. Copy its `summary.md`
+  table into the release notes. A `skipped` row in compat-tools names a runtime the
+  machine lacks, and the release notes list it as not tested.
 - [x] The README "Current status" table matches the measured numbers for this release.
   Nothing in the README claims a target that is not met.
   2026-11-03, v0.1.0-rc.1: README and status.md carry the rc.1 numbers (319 MiB idle, 1.44

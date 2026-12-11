@@ -430,6 +430,12 @@ Status of the 0.2 usage requirements (2026-11-01; checked on one machine, Window
   `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` for Ryuk, and for Node a backslash in
   `DOCKER_HOST`. Open: Testcontainers for Java (no Java on the machine; the sample has not
   run) and the VS Code extension itself, which cannot be driven from a script.
+- REQ-API-001: checked every night (ADR 0012, `bench/conformance`, from 2026-12-11).
+  `bench/compat` (62 checks: pull, run, logs, exec, cp, lifecycle, volumes, bind mounts,
+  networks, published ports, BuildKit build, images) and `bench/compose` run through the
+  `hyperbutler` context on the tip of `main`. First passing run: 2026-12-11, Windows 11
+  Home 26H2. The 1.0 items (attach, push, compose watch) are not covered yet.
+- REQ-API-002: the `bench/compat-tools` samples run in the same nightly run.
 - REQ-API-001, build (BuildKit), 2026-11-07: the release did not have it until now. It
   carried no buildx plugin, so `docker build` ran the legacy builder. It now bundles buildx
   v0.38.2 from source (`dist/clients.lock`), which BuildKit features need. Checked by hand
