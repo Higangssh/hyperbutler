@@ -119,7 +119,7 @@ func TestPolicyAdmit(t *testing.T) {
 	}
 	// Only an allow list, no load block: load goes through.
 	only := PolicyAdmit(&policy.Policy{Mandatory: policy.Values{RegistryAllowList: policy.List{Set: true, V: []string{"docker.io"}}}})
-	req, _ := http.NewRequest("POST", "http://docker/images/load", nil)
+	req, _ := http.NewRequest(http.MethodPost, "http://docker/images/load", nil)
 	if err := only(req); err != nil {
 		t.Errorf("load without BlockImageLoad: %v", err)
 	}

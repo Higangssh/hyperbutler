@@ -24,7 +24,7 @@ func FuzzRead(f *testing.F) {
 			case "d":
 				var n uint32
 				for _, c := range val {
-					n = n*10 + uint32(c%10) //nolint:gosec // fuzz input
+					n = n*10 + uint32(c%10)
 				}
 				src.dwords[name] = n
 			case "l":
