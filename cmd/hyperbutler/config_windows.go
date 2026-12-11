@@ -52,6 +52,7 @@ func (in *install) env() config.Env {
 		Home: in.l.Home, HostCPUs: runtime.NumCPU(), Getenv: os.Getenv,
 		DiskExists: func(dir string) bool { return diskExists(engine.Layout{Home: in.l.Home, Data: dir}) },
 		SaveCAFile: func(b []byte) error { return engine.SaveCAExtra(in.l, b) },
+		Policy:     machinePolicy(),
 	}
 }
 
@@ -367,7 +368,11 @@ func configDaemon(args []string, stdout, stderr io.Writer) error {
 	return usagef("config daemon: unknown subcommand %q (want validate or apply)", args[0])
 }
 
-func guestSubnet() daemoncfg.Options { return daemoncfg.Options{GuestSubnet: netstack.DefaultSubnet} }
+// guestSubnet is the checks a daemon.json goes through here, as in the engine: the guest
+// subnet and the keys the machine's policy holds.
+func guestSubnet() daemoncfg.Options {
+	return daemoncfg.Options{GuestSubnet: netstack.DefaultSubnet, Policy: engine.DaemonPolicy(machinePolicy())}
+}
 
 func daemonValidate(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("config daemon validate", stderr)
@@ -410,7 +415,7 @@ func daemonApply(args []string, stdout, stderr io.Writer) error {
 	}
 	path := in.l.DaemonConfigPath()
 	// Check here first, for a clear message; the engine checks again.
-	data, err := engine.ReadDaemonJSON(in.l, netstack.DefaultSubnet)
+	data, err := engine.ReadDaemonJSON(in.l, guestSubnet())
 	if err != nil {
 		return fmt.Errorf("%w\nNothing was applied; the previous daemon.json stays in effect", err)
 	}

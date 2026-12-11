@@ -618,7 +618,8 @@
     if (!it.editable) {
       // Read-only: the value goes under the name, so a long path wraps in place.
       return h("div", { class: "set" }, h("div", { class: "k" }, h("b", { text: settingName(it) }), h("span", { class: "sub small", text: settingHelp(it) }),
-        h("span", { class: "val", id, text: it.value || t("settings.empty") })), whenPill(it));
+        h("span", { class: "val", id, text: it.value || t("settings.empty") }),
+        it.locked ? h("span", { class: "sub small", text: t("settings.locked", { policy: it.policy || "" }) }) : null), whenPill(it));
     }
     if (it.type === "bool") {
       control = h("button", { class: "tg", role: "switch", id, "aria-checked": String(it.value === "true"), "aria-label": settingName(it),

@@ -1,0 +1,2 @@
+go test fuzz v1
+string("d RegistryMirrors 0\nl RegistryMirrors https://u:p@m")

@@ -23,6 +23,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/dockerenv"
 	"github.com/Higangssh/hyperbutler/internal/engine"
 	"github.com/Higangssh/hyperbutler/internal/netstack"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/transport"
 )
 
@@ -47,6 +48,11 @@ const (
 	SourceDefault Source = "default"
 	SourceFile    Source = "file" // settings.json
 	SourceEnv     Source = "env"  // an environment variable overrides the file
+	// SourcePolicy: the machine's mandatory policy sets it (ADR 0013); it cannot be
+	// changed. SourceRecommended: the policy's recommended value, used while the file
+	// sets none.
+	SourcePolicy      Source = "policy"
+	SourceRecommended Source = "policy-recommended"
 )
 
 // Env is the host context a key needs.
@@ -66,6 +72,8 @@ type Env struct {
 	// (engine.SaveCAExtra); nil data removes it. `config set ca.extraFile` calls it
 	// with the file it checked, `unset` with nil.
 	SaveCAFile func(data []byte) error
+	// Policy is the machine's managed policy (ADR 0013); nil is none.
+	Policy *policy.Policy
 	// links resolves links in a ca.extraFile path (nil: the file system's).
 	links linkFS
 }
@@ -108,10 +116,12 @@ type Key struct {
 	env   string // an environment variable that overrides the file, if any
 }
 
-// ErrUnknownKey and ErrReserved are returned for names that are not settable keys.
+// ErrUnknownKey and ErrReserved are returned for names that are not settable keys;
+// ErrPolicy for a key the machine's mandatory policy holds.
 var (
 	ErrUnknownKey = errors.New("unknown setting")
 	ErrReserved   = errors.New("reserved for a later release")
+	ErrPolicy     = errors.New("set by your organization's policy")
 )
 
 // Reserved are names kept for settings that are planned but not implemented
@@ -557,6 +567,8 @@ type Item struct {
 	Type        string    `json:"type"`
 	Apply       ApplyTime `json:"apply"`
 	Description string    `json:"description"`
+	// Policy names the policy value behind a SourcePolicy or SourceRecommended value.
+	Policy string `json:"policy,omitempty"`
 }
 
 // NewSettings returns the settings of an installation without settings.json: the
@@ -585,7 +597,69 @@ func (k *Key) Get(s *engine.Settings, e Env) Item {
 			it.Value, it.Source = ev, SourceEnv
 		}
 	}
+	if pv := policyValue(k.Name, e.Policy); pv.name != "" {
+		switch {
+		case pv.m.set:
+			it.Value, it.Source, it.Policy = pv.m.v, SourcePolicy, engine.PolicyLocation(pv.name)
+		case pv.r.set && it.Source == SourceDefault:
+			it.Value, it.Source, it.Policy = pv.r.v, SourceRecommended, engine.PolicyLocation(pv.name)
+		default:
+			return it
+		}
+		if k.Secret && !e.ShowSecrets {
+			it.Value = dockerenv.Redact(it.Value)
+		}
+	}
 	return it
+}
+
+// Locked reports whether the machine's mandatory policy holds k: Set and Unset refuse
+// it (ErrPolicy) and the GUI shows it locked.
+func (k *Key) Locked(e Env) bool { return policyValue(k.Name, e.Policy).m.set }
+
+type polVal struct {
+	set bool
+	v   string
+}
+
+// policyValue is what the machine's policy gives the setting key: the policy value's
+// name ("" for a key no policy covers), and its mandatory and recommended values in the
+// setting's own terms.
+func policyValue(key string, p *policy.Policy) (out struct {
+	name string
+	m, r polVal
+}) {
+	if p == nil {
+		return out
+	}
+	str := func(name string, m, r policy.Str) {
+		out.name, out.m, out.r = name, polVal{m.Set, m.V}, polVal{r.Set, r.V}
+	}
+	boolean := func(name string, m, r policy.Bool, invert bool) {
+		f := func(b policy.Bool) polVal { return polVal{b.Set, strconv.FormatBool(b.V != invert)} }
+		out.name, out.m, out.r = name, f(m), f(r)
+	}
+	mv, rv := p.Mandatory, p.Recommended
+	switch key {
+	case "proxy.http":
+		str(policy.NameProxyHTTP, mv.ProxyHTTP, rv.ProxyHTTP)
+	case "proxy.https":
+		str(policy.NameProxyHTTPS, mv.ProxyHTTPS, rv.ProxyHTTPS)
+	case "proxy.noProxy":
+		str(policy.NameProxyNoProxy, mv.ProxyNoProxy, rv.ProxyNoProxy)
+	case "ca.import":
+		boolean(policy.NameImportWindowsCA, mv.ImportWindowsCA, rv.ImportWindowsCA, false)
+	case "updateCheck":
+		boolean(policy.NameDisableUpdateCheck, mv.DisableUpdateCheck, rv.DisableUpdateCheck, true)
+	}
+	return out
+}
+
+func (k *Key) refusePolicy(e Env) error {
+	if pv := policyValue(k.Name, e.Policy); pv.m.set {
+		return fmt.Errorf("%s is %w (%s); it cannot be changed here", k.Name, ErrPolicy, engine.PolicyLocation(pv.name))
+	}
+	return nil
 }
 
 // List describes every key.
@@ -599,6 +673,9 @@ func List(s *engine.Settings, e Env) []Item {
 
 // Set returns a copy of s (nil: no settings.json yet) with k set to v, validated.
 func (k *Key) Set(s *engine.Settings, v string, e Env) (*engine.Settings, error) {
+	if err := k.refusePolicy(e); err != nil {
+		return nil, err
+	}
 	cp := copySettings(s, e)
 	if err := k.set(cp, v, e); err != nil {
 		return nil, fmt.Errorf("%s: %w", k.Name, err)
@@ -611,6 +688,9 @@ func (k *Key) Set(s *engine.Settings, v string, e Env) (*engine.Settings, error)
 
 // Unset returns a copy of s with k back at its default, validated.
 func (k *Key) Unset(s *engine.Settings, e Env) (*engine.Settings, error) {
+	if err := k.refusePolicy(e); err != nil {
+		return nil, err
+	}
 	cp := copySettings(s, e)
 	if err := k.unset(cp, e); err != nil {
 		return nil, fmt.Errorf("%s: %w", k.Name, err)

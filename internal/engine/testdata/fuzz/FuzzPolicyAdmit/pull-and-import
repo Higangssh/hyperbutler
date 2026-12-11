@@ -1,0 +1,3 @@
+go test fuzz v1
+string("/v1.47/images/create")
+string("fromImage=evil.example/x&fromSrc=-")

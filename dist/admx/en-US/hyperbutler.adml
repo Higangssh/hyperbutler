@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>hyperbutler</displayName>
+  <description>Managed policy for hyperbutler (ADR 0013)</description>
+  <resources>
+    <stringTable>
+    <string id="SUPPORTED_hyperbutler">hyperbutler 0.4 and later, on Windows 11</string>
+    <string id="cat_hyperbutler">hyperbutler</string>
+    <string id="cat_hyperbutler_Recommended">hyperbutler (recommended: users may change)</string>
+    <string id="RegistryAllowList">Allowed image registries</string>
+    <string id="RegistryAllowList_Help">Only images from these registries can be pulled, pushed or installed as plugins through hyperbutler's Docker API.
+
+One entry per line: a registry host, optionally with a port (registry.corp.example, registry.corp.example:5000), or a wildcard for its subdomains (*.corp.example). Docker Hub is docker.io; index.docker.io and registry-1.docker.io count as docker.io.
+
+Enabled with no entries is an error: hyperbutler does not start. Disabled or not configured: every registry is allowed.
+
+Not checked in this release: base images that docker build pulls (FROM).
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    <string id="RegistryMirrors">Registry mirrors</string>
+    <string id="RegistryMirrors_Help">The pull-through mirrors dockerd uses for Docker Hub (daemon.json registry-mirrors). One URL per line, https://mirror.corp.example. Users cannot set registry-mirrors in their own daemon.json while this is enabled: a daemon.json that does is set aside whole until they remove the key. Enabled with no entries: no mirrors.
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    <string id="InsecureRegistries">Insecure registries</string>
+    <string id="InsecureRegistries_Help">The registries dockerd reaches without TLS verification (daemon.json insecure-registries). One host:port or CIDR per line. Users cannot set insecure-registries in their own daemon.json while this is enabled: a daemon.json that does is set aside whole until they remove the key. Enabled with no entries: none.
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    <string id="ProxyHttp">HTTP proxy</string>
+    <string id="ProxyHttp_Help">The proxy dockerd uses for http:// URLs (hyperbutler's proxy.http setting), for example http://proxy.corp.example:3128. An empty value means no proxy. As a mandatory policy users cannot change it; as a recommended policy it is the value while the user sets none.
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    <string id="ProxyHttps">HTTPS proxy</string>
+    <string id="ProxyHttps_Help">The proxy dockerd uses for https:// URLs (proxy.https). An empty value means no proxy.
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    <string id="ProxyNoProxy">Proxy exceptions</string>
+    <string id="ProxyNoProxy_Help">Hosts and domains dockerd reaches without the proxy (proxy.noProxy), comma separated, for example .corp.example,10.0.0.0/8.
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    <string id="ImportWindowsCA">Trust the Windows certificate store</string>
+    <string id="ImportWindowsCA_Help">Enabled: dockerd trusts the root certificates of this PC's Windows certificate store (ca.import), which TLS-inspecting proxies need. Disabled: it does not.
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    <string id="BlockImageLoad">Block image load and import</string>
+    <string id="BlockImageLoad_Help">Enabled: docker load and docker import are refused through hyperbutler's Docker API, so images come only from registries (with Allowed image registries). This also turns off copying images from Docker Desktop (hyperbutler import), which uses docker load, and docker buildx build --load.
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    <string id="DisableSandbox">Turn off hyperbutler sandbox</string>
+    <string id="DisableSandbox_Help">Enabled: the hyperbutler sandbox commands are refused.
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    <string id="DisableUpdateCheck">Turn off the update check</string>
+    <string id="DisableUpdateCheck_Help">Enabled: hyperbutler does not check GitHub for new releases (updateCheck). Disabled: the check runs.
+
+Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="RegistryAllowList">
+        <listBox refId="RegistryAllowList_List">Allowed image registries</listBox>
+      </presentation>
+      <presentation id="RegistryMirrors">
+        <listBox refId="RegistryMirrors_List">Registry mirrors</listBox>
+      </presentation>
+      <presentation id="InsecureRegistries">
+        <listBox refId="InsecureRegistries_List">Insecure registries</listBox>
+      </presentation>
+      <presentation id="ProxyHttp">
+        <textBox refId="ProxyHttp_Text">
+          <label>HTTP proxy</label>
+        </textBox>
+      </presentation>
+      <presentation id="ProxyHttps">
+        <textBox refId="ProxyHttps_Text">
+          <label>HTTPS proxy</label>
+        </textBox>
+      </presentation>
+      <presentation id="ProxyNoProxy">
+        <textBox refId="ProxyNoProxy_Text">
+          <label>Proxy exceptions</label>
+        </textBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

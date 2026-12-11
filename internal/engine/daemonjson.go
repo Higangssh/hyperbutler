@@ -57,6 +57,10 @@ type DaemonState struct {
 	// Env is dockerd's environment (proxies and CA certificates, REQ-UX-009),
 	// delivered with daemon.json; nil when the engine has none to deliver.
 	Env *EnvState `json:"env,omitempty"`
+	// PolicyMissing says the machine's policy sets daemon.json keys (DaemonConfig.Policy)
+	// and dockerd is not known to run with them: the guest refused every file that had
+	// them, or none was delivered.
+	PolicyMissing bool `json:"policyMissing,omitempty"`
 }
 
 // Validate reports the first field out of range.
@@ -80,8 +84,8 @@ func (d *DaemonState) Validate() error {
 }
 
 // ReadDaemonJSON reads and checks the user's daemon.json. It returns (nil, nil) when
-// there is none.
-func ReadDaemonJSON(l Layout, guestSubnet netip.Prefix) ([]byte, error) {
+// there is none. opts carries the guest subnet and the keys the machine's policy holds.
+func ReadDaemonJSON(l Layout, opts daemoncfg.Options) ([]byte, error) {
 	b, err := ReadFileBounded(l.DaemonConfigPath())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -89,7 +93,7 @@ func ReadDaemonJSON(l Layout, guestSubnet netip.Prefix) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", l.DaemonConfigPath(), err)
 	}
-	if err := daemoncfg.Check(b, daemoncfg.Options{GuestSubnet: guestSubnet}); err != nil {
+	if err := daemoncfg.Check(b, opts); err != nil {
 		return nil, fmt.Errorf("%s: %w", l.DaemonConfigPath(), err)
 	}
 	return b, nil
@@ -110,6 +114,9 @@ type DaemonConfig struct {
 	// and again for every Apply. It is delivered before daemon.json, so the guest's
 	// first dockerd starts with both.
 	Env func() (*dockerenv.Doc, EnvState)
+	// Policy are the daemon.json keys the machine's policy sets (ADR 0013, DaemonPolicy):
+	// the user's file may not set them, and every file sent has them.
+	Policy []daemoncfg.PolicyKey
 
 	once      sync.Once
 	delivered chan struct{} // closed when the first delivery is done
@@ -136,6 +143,21 @@ type DaemonConfig struct {
 	envRestarted bool // the environment delivery of this Connected or Apply restarted dockerd
 }
 
+// opts are the checks a daemon.json goes through.
+func (d *DaemonConfig) opts() daemoncfg.Options {
+	return daemoncfg.Options{GuestSubnet: d.GuestSubnet, Policy: d.Policy}
+}
+
+// wire is the file sent for the user's file data (nil: none): with the policy's keys,
+// and with hyperbutler's build cache default when def is set.
+func (d *DaemonConfig) wire(data []byte, def bool) []byte {
+	w := daemoncfg.WithPolicy(data, d.Policy)
+	if def {
+		w = daemoncfg.WithDefaults(w)
+	}
+	return w
+}
+
 func isHexDigest(s string) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == sha256.Size && hex.EncodeToString(b) == s
@@ -158,6 +180,9 @@ func (d *DaemonConfig) result(src DaemonSource, data []byte, restarted bool, err
 	}
 	d.st.Restarted = restarted || d.envRestarted
 	d.st.Error = clipError(errText)
+	// Every file delivered has the policy's keys (wire), so dockerd has them exactly
+	// when a file is in effect.
+	d.st.PolicyMissing = len(d.Policy) > 0 && d.wireInEffect == nil
 	if d.Env != nil {
 		e := d.envSt
 		e.Error = clipError(e.Error)
@@ -355,16 +380,16 @@ func (d *DaemonConfig) Connected(ctx context.Context, p DaemonPusher) {
 		def        bool
 	}
 	withDef := func(src DaemonSource, data []byte) cand {
-		return cand{src, data, daemoncfg.WithDefaults(data), true}
+		return cand{src, data, d.wire(data, true), true}
 	}
 	var cands []cand
 	var why string
 	if d.known {
 		cands = []cand{{d.st.Source, d.inEffect, d.wireInEffect, false}}
 	} else {
-		user, uerr := ReadDaemonJSON(d.Layout, d.GuestSubnet)
+		user, uerr := ReadDaemonJSON(d.Layout, d.opts())
 		prev, perr := ReadFileBounded(d.Layout.DaemonAppliedPath())
-		havePrev := perr == nil && daemoncfg.Check(prev, daemoncfg.Options{GuestSubnet: d.GuestSubnet}) == nil
+		havePrev := perr == nil && daemoncfg.Check(prev, d.opts()) == nil
 		switch {
 		case uerr != nil:
 			why = uerr.Error() + "; the previous daemon.json stays in effect"
@@ -377,7 +402,9 @@ func (d *DaemonConfig) Connected(ctx context.Context, p DaemonPusher) {
 				cands = append(cands, withDef(DaemonPrevious, prev))
 			}
 		}
-		cands = append(cands, withDef(DaemonNone, nil), cand{DaemonNone, nil, nil, false})
+		// The last resort is no file of the user's and no default: only the policy's keys,
+		// or no file at all without a policy.
+		cands = append(cands, withDef(DaemonNone, nil), cand{DaemonNone, nil, d.wire(nil, false), false})
 	}
 	// restart is set once the guest's dockerd runs: after a boot-time rollback, the next
 	// candidate needs a dockerd restart (with the guest's own rollback) to take effect.
@@ -466,13 +493,13 @@ func (d *DaemonConfig) Apply(ctx context.Context) error {
 	}
 	// A fresh import: this is the explicit apply that may restart dockerd.
 	envErr = d.deliverEnv(ctx, p, true)
-	data, err := ReadDaemonJSON(d.Layout, d.GuestSubnet)
+	data, err := ReadDaemonJSON(d.Layout, d.opts())
 	if err != nil {
 		return fail(fmt.Errorf("%w; the previous daemon.json stays in effect", err))
 	}
 	// dockerd restarted for the environment already runs with the daemon.json in
 	// effect; restart again only for a changed file.
-	wire := daemoncfg.WithDefaults(data)
+	wire := d.wire(data, true)
 	restart := !d.envRestarted || !bytes.Equal(wire, d.wireInEffect)
 	r, err := p.DaemonConfig(ctx, wire, restart)
 	if err != nil {

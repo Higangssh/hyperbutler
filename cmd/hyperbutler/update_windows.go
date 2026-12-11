@@ -57,13 +57,14 @@ func debugf(w io.Writer, format string, a ...any) {
 // checkUpdate makes the check when it is on and due, and returns the record (nil when
 // it is off or hyperbutler is not set up). It never fails: a failure is a debug line.
 func (in *install) checkUpdate(stderr io.Writer) *updatecheck.Record {
-	if in.settings == nil || !in.settings.UpdateChecked() {
+	s := in.settings.WithPolicy(machinePolicy())
+	if s == nil || !s.UpdateChecked() {
 		return nil
 	}
 	path := updateRecordPath(in.l)
 	b, _ := engine.ReadFileLimit(path, 4<<10)
 	r := updatecheck.ParseRecord(b)
-	next, changed, err := newUpdateChecker(versionInfo().Version, in.settings).Run(context.Background(), r, updateNow())
+	next, changed, err := newUpdateChecker(versionInfo().Version, s).Run(context.Background(), r, updateNow())
 	if err != nil {
 		debugf(stderr, "update check: %v", err)
 	}
@@ -78,7 +79,7 @@ func (in *install) checkUpdate(stderr io.Writer) *updatecheck.Record {
 // lastUpdate is the last check's record without making one (nil when the check is off,
 // hyperbutler is not set up, or no check was made yet).
 func (in *install) lastUpdate() *updatecheck.Record {
-	if in.settings == nil || !in.settings.UpdateChecked() {
+	if s := in.settings.WithPolicy(machinePolicy()); s == nil || !s.UpdateChecked() {
 		return nil
 	}
 	b, err := engine.ReadFileLimit(updateRecordPath(in.l), 4<<10)

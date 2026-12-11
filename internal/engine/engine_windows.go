@@ -50,6 +50,9 @@ const agentMaxConns = 256
 
 // Config is one VM run.
 type Config struct {
+	// Admit, if set, checks Docker API requests before they reach dockerd (the machine's
+	// policy, ADR 0013; transport.Proxy.Admit).
+	Admit transport.RequestChecker
 	// KernelPath and InitrdPath are the guest artifacts of an initramfs-only image.
 	KernelPath, InitrdPath string
 	// Image, if set, is an image manifest (image.json, ADR 0005): the kernel, the
@@ -519,6 +522,7 @@ func Run(ctx context.Context, cfg Config) (err error) {
 		// Windows bind sources in container creates become shares (ADR 0007).
 		RewriteCreate: rewrite,
 		CheckStart:    checkStart,
+		Admit:         cfg.Admit,
 	}
 	step("serving %s", cfg.Pipe)
 	if err := p.Serve(runCtx, ln); err != nil && runCtx.Err() == nil {

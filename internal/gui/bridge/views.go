@@ -250,6 +250,10 @@ type SettingView struct {
 	Type     string `json:"type"`
 	Apply    string `json:"apply"`
 	Editable bool   `json:"editable"`
+	// Locked says the machine's mandatory policy sets it (ADR 0013): it is shown, not
+	// edited, with the policy value's name.
+	Locked bool   `json:"locked,omitempty"`
+	Policy string `json:"policy,omitempty"`
 	// Confirm says a change needs a confirmation (a token for the key and value).
 	Confirm     bool   `json:"confirm,omitempty"`
 	Description string `json:"description"`
@@ -265,9 +269,10 @@ type SettingsView struct {
 func MakeSettings(l schema.ConfigList) SettingsView {
 	v := SettingsView{Keys: []SettingView{}}
 	for _, it := range l.Keys {
+		locked := it.Source == config.SourcePolicy
 		v.Keys = append(v.Keys, SettingView{Key: it.Key, Value: field(it.Value), Default: field(it.Default), Source: string(it.Source),
-			Type: it.Type, Apply: string(it.Apply), Editable: Editable[it.Key] != CLIOnly, Confirm: Editable[it.Key] == Confirmed,
-			Description: field(it.Description)})
+			Type: it.Type, Apply: string(it.Apply), Editable: Editable[it.Key] != CLIOnly && !locked, Confirm: Editable[it.Key] == Confirmed,
+			Locked: locked, Policy: field(it.Policy), Description: field(it.Description)})
 	}
 	return v
 }

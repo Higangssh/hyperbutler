@@ -205,6 +205,10 @@ func cmdStart(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("--cpus %d is outside 1..%d", *cpus, engine.MaxCPUs)
 	}
 	t0 := time.Now()
+	// The engine refuses a policy it cannot use too; say so before anything starts.
+	if err := engine.PolicyError(machinePolicy()); err != nil {
+		return err
+	}
 	in, err := openInstall()
 	if err != nil {
 		return err

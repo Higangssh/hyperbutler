@@ -22,6 +22,9 @@ package transport
 // header lines, or a rewrite error) is answered by the proxy itself, after dockerd has
 // answered every earlier request on the connection, and the connection is closed.
 //
+// With Proxy.Admit set, every request the filter follows is first passed to it, and a
+// request it refuses is answered the same way (403) before any of it reaches dockerd.
+//
 // With Proxy.CheckStart set, a POST /containers/{name}/start is first passed to it, and
 // a start it refuses is answered the same way (500, with the checker's message as
 // dockerd's), so dockerd never starts that container. The request itself, when
@@ -45,6 +48,12 @@ import (
 // body to send (body itself when nothing changes) or an error the client is shown.
 type CreateRewriter func(body []byte) ([]byte, error)
 
+// RequestChecker is asked about a request before it goes to dockerd. A non-nil error
+// refuses it: the client gets a 403 whose message is the error's text, prefixed with
+// "hyperbutler: ", and the connection is closed. It sees the head only; it must not read
+// the body.
+type RequestChecker func(req *http.Request) error
+
 // StartChecker is asked before a container start request goes to dockerd. container
 // is the name or ID from the request path, as the client sent it. A non-nil error
 // refuses the start: the client gets a 500 whose message is the error's text, as
@@ -56,6 +65,7 @@ type StartChecker func(ctx context.Context, container string) error
 type filterHooks struct {
 	rewrite    CreateRewriter
 	checkStart StartChecker
+	admit      RequestChecker
 }
 
 // MaxCreateBody bounds the container create body the proxy buffers for a rewrite.
@@ -118,6 +128,7 @@ type reqFilter struct {
 	dst        io.Writer
 	rewrite    CreateRewriter // nil forwards creates unchanged
 	checkStart StartChecker   // nil forwards starts unchecked
+	admit      RequestChecker // nil admits every request
 	ctx        context.Context
 	buf        []byte // for raw copying
 	// handled counts the requests followed to their end; wentRaw is set once the rest
@@ -175,6 +186,11 @@ func (f *reqFilter) run() error {
 			return f.raw()
 		}
 		chunked := len(req.TransferEncoding) > 0
+		if f.admit != nil {
+			if err := f.admit(req); err != nil {
+				return &rejection{status: http.StatusForbidden, msg: err.Error()}
+			}
+		}
 		if f.rewrite != nil && req.Method == http.MethodPost && createPath.MatchString(req.URL.Path) {
 			if err := f.create(head, req, chunked); err != nil {
 				return err

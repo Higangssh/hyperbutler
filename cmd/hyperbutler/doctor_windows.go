@@ -116,7 +116,8 @@ func runDoctor(in *install) DoctorJSON {
 		}
 		add(c)
 	}
-	if member, err := inHyperVAdmins(); err == nil {
+	member, merr := inHyperVAdmins()
+	if merr == nil {
 		elevated := windows.GetCurrentProcessToken().IsElevated()
 		add(hypervAdminsCheck(member, !member && engine.HyperVAdminsSignInPending(), viaBroker || elevated))
 	}
@@ -140,6 +141,13 @@ func runDoctor(in *install) DoctorJSON {
 		pipe = in.settings.PipeName()
 	}
 	add(pipeCheck(pipe, up, st))
+	var live *engine.State
+	if up {
+		live = st
+	}
+	for _, c := range policyChecks(machinePolicy(), member, live) {
+		add(c)
+	}
 
 	cli := findDockerCLI()
 	add(cliCheck(cli))

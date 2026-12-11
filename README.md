@@ -157,6 +157,13 @@ hyperbutler sandbox apply work --all               # only then do they reach C:\
 The session image is a separate download of about 270 MB, on first use.
 [docs/sandbox.md](docs/sandbox.md)
 
+## For IT departments
+
+A Group Policy template (`dist/admx/`) sets the registries images may come from, registry
+mirrors, the proxy and certificates dockerd uses, and a few switches, for every PC at once.
+In this release the policy is advisory: hyperbutler applies it, but a user determined to get
+around it can. [docs/policy.md](docs/policy.md) says what it does and does not stop.
+
 ## How it works
 
 <p align="center">

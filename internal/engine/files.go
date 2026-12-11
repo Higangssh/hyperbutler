@@ -73,6 +73,9 @@ const (
 	CodeBrokerSquatted    = "broker-squatted"
 	CodeBrokerOld         = "broker-old"
 	CodeDataDisk          = "data-disk"
+	// CodePolicyInvalid: a value of the machine's mandatory policy (ADR 0013) does not
+	// parse, so the engine does not start rather than run without it.
+	CodePolicyInvalid = "policy-invalid"
 )
 
 // State is what the engine publishes about itself in state.json.
@@ -121,6 +124,9 @@ type State struct {
 	// (REQ-PLAT-008), so a start from another folder or release can say which one runs.
 	Executable        string `json:"executable,omitempty"`
 	ExecutableVersion string `json:"executableVersion,omitempty"`
+	// PolicyDigest is the digest of the machine's policy the engine started with
+	// (policy.Digest, ADR 0013), so doctor can tell a policy changed since.
+	PolicyDigest string `json:"policyDigest,omitempty"`
 	// GuardPause is set while the free-space guard keeps the VM paused (REQ-DISK-010).
 	GuardPause *GuardPauseState `json:"guardPause,omitempty"`
 	// GuestFS is the guest file system on the data disk as hyperbutlerd last reported

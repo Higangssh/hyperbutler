@@ -145,6 +145,9 @@ func cmdImport(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 	}
 
+	if err := importPolicy(sel); err != nil {
+		return err
+	}
 	res, err := im.Run(ctx, plan, sel, pr.event)
 	pr.clear()
 	if err != nil {

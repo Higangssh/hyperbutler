@@ -23,6 +23,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/broker"
 	"github.com/Higangssh/hyperbutler/internal/engine"
 	"github.com/Higangssh/hyperbutler/internal/imageset"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/ctl"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/manager"
@@ -64,6 +65,9 @@ func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, 
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		_, _ = fmt.Fprint(stdout, sandboxUsage)
 		return 0, nil
+	}
+	if err := policyRefuses("hyperbutler sandbox", policy.NameDisableSandbox, machinePolicy().Mandatory.DisableSandbox.V); err != nil {
+		return 1, err
 	}
 	in, err := openInstall()
 	if err != nil {

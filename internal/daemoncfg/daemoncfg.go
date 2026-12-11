@@ -78,13 +78,16 @@ type Options struct {
 	// GuestSubnet is the guest's own network (netstack.DefaultSubnet by default). A
 	// container network that overlaps it would cut the guest off.
 	GuestSubnet netip.Prefix
+	// Policy are the keys the machine's policy sets (ADR 0013): a file that sets one is
+	// refused, and the file must leave room for them.
+	Policy []PolicyKey
 }
 
 // Check reports why b cannot be used as the guest's daemon.json, or nil. It never
 // changes b.
 func Check(b []byte, opts Options) error {
-	if len(b) > MaxSize-DefaultsRoom {
-		return &Error{Msg: fmt.Sprintf("daemon.json is %d bytes; the limit is %d", len(b), MaxSize-DefaultsRoom)}
+	if limit := MaxSize - DefaultsRoom - policyRoom(opts.Policy); len(b) > limit {
+		return &Error{Msg: fmt.Sprintf("daemon.json is %d bytes; the limit is %d", len(b), limit)}
 	}
 	if bytes.HasPrefix(b, []byte("\xef\xbb\xbf")) {
 		return &Error{Msg: "daemon.json starts with a UTF-8 byte order mark, which dockerd does not accept; save it as UTF-8 without BOM"}
@@ -132,6 +135,11 @@ func Check(b []byte, opts Options) error {
 		for _, o := range Owned {
 			if strings.EqualFold(key, o.Key) {
 				return &Error{Key: key, Msg: fmt.Sprintf("daemon.json may not set %q: hyperbutler owns it (%s)", key, o.Why)}
+			}
+		}
+		for _, pk := range opts.Policy {
+			if fold(key) == fold(pk.Key) {
+				return &Error{Key: key, Msg: fmt.Sprintf("daemon.json may not set %q: your organization's policy sets it (%s)", key, pk.Policy)}
 			}
 		}
 		values[f] = v

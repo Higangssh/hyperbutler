@@ -45,6 +45,11 @@ type Proxy struct {
 	// refuse it (see rewrite.go). Like RewriteCreate, it makes the proxy follow request
 	// boundaries in the client-to-guest direction.
 	CheckStart StartChecker
+	// Admit, if set, is asked about every request the filter follows before it goes on,
+	// and can refuse it (the machine's policy, ADR 0013). Like RewriteCreate, it makes
+	// the proxy follow request boundaries. It is advisory: requests after a hijack on the
+	// same connection, and a head the filter cannot follow, are not seen.
+	Admit RequestChecker
 
 	// peerPollInterval is how often a half-closed client is checked for having gone
 	// away entirely. Zero means defaultPeerPollInterval. Tests shorten it.
@@ -131,8 +136,8 @@ func (p *Proxy) handle(ctx context.Context, client net.Conn) {
 		return
 	}
 	var h *filterHooks
-	if p.RewriteCreate != nil || p.CheckStart != nil {
-		h = &filterHooks{rewrite: p.RewriteCreate, checkStart: p.CheckStart}
+	if p.RewriteCreate != nil || p.CheckStart != nil || p.Admit != nil {
+		h = &filterHooks{rewrite: p.RewriteCreate, checkStart: p.CheckStart, admit: p.Admit}
 	}
 	forward(ctx, client, upstream, p.pollInterval(), p.logger(), h)
 }
@@ -275,6 +280,7 @@ func forward(ctx context.Context, client, upstream net.Conn, poll time.Duration,
 		} else {
 			f := newReqFilter(readerOnly{client}, writerOnly{u.conn}, h.rewrite)
 			f.checkStart, f.ctx = whileConnected(h.checkStart, client, poll), cctx
+			f.admit = h.admit
 			err := f.run()
 			var rej *rejection
 			if errors.As(err, &rej) {

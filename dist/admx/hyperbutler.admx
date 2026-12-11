@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- hyperbutler managed policy (ADR 0013). Copy this file to
+     %SystemRoot%\PolicyDefinitions (or the central store) and en-US\hyperbutler.adml to
+     its en-US folder. See docs/policy.md. -->
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="hyperbutler" namespace="Higangssh.Policies.hyperbutler" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <supportedOn>
+    <definitions>
+      <definition name="SUPPORTED_hyperbutler" displayName="$(string.SUPPORTED_hyperbutler)" />
+    </definitions>
+  </supportedOn>
+  <categories>
+    <category name="hyperbutler" displayName="$(string.cat_hyperbutler)" />
+    <category name="hyperbutler_Recommended" displayName="$(string.cat_hyperbutler_Recommended)">
+      <parentCategory ref="hyperbutler" />
+    </category>
+  </categories>
+  <policies>
+    <policy name="RegistryAllowList" class="Machine" displayName="$(string.RegistryAllowList)" explainText="$(string.RegistryAllowList_Help)" presentation="$(presentation.RegistryAllowList)" key="Software\Policies\hyperbutler" valueName="RegistryAllowList">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+      <elements>
+        <list id="RegistryAllowList_List" key="Software\Policies\hyperbutler\RegistryAllowList" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="RegistryMirrors" class="Machine" displayName="$(string.RegistryMirrors)" explainText="$(string.RegistryMirrors_Help)" presentation="$(presentation.RegistryMirrors)" key="Software\Policies\hyperbutler" valueName="RegistryMirrors">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+      <elements>
+        <list id="RegistryMirrors_List" key="Software\Policies\hyperbutler\RegistryMirrors" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="InsecureRegistries" class="Machine" displayName="$(string.InsecureRegistries)" explainText="$(string.InsecureRegistries_Help)" presentation="$(presentation.InsecureRegistries)" key="Software\Policies\hyperbutler" valueName="InsecureRegistries">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+      <elements>
+        <list id="InsecureRegistries_List" key="Software\Policies\hyperbutler\InsecureRegistries" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="ProxyHttp" class="Machine" displayName="$(string.ProxyHttp)" explainText="$(string.ProxyHttp_Help)" presentation="$(presentation.ProxyHttp)" key="Software\Policies\hyperbutler">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <elements>
+        <text id="ProxyHttp_Text" valueName="ProxyHttp" maxLength="2048" />
+      </elements>
+    </policy>
+    <policy name="ProxyHttp_Recommended" class="Machine" displayName="$(string.ProxyHttp)" explainText="$(string.ProxyHttp_Help)" presentation="$(presentation.ProxyHttp)" key="Software\Policies\hyperbutler\Recommended">
+      <parentCategory ref="hyperbutler_Recommended" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <elements>
+        <text id="ProxyHttp_Text" valueName="ProxyHttp" maxLength="2048" />
+      </elements>
+    </policy>
+    <policy name="ProxyHttps" class="Machine" displayName="$(string.ProxyHttps)" explainText="$(string.ProxyHttps_Help)" presentation="$(presentation.ProxyHttps)" key="Software\Policies\hyperbutler">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <elements>
+        <text id="ProxyHttps_Text" valueName="ProxyHttps" maxLength="2048" />
+      </elements>
+    </policy>
+    <policy name="ProxyHttps_Recommended" class="Machine" displayName="$(string.ProxyHttps)" explainText="$(string.ProxyHttps_Help)" presentation="$(presentation.ProxyHttps)" key="Software\Policies\hyperbutler\Recommended">
+      <parentCategory ref="hyperbutler_Recommended" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <elements>
+        <text id="ProxyHttps_Text" valueName="ProxyHttps" maxLength="2048" />
+      </elements>
+    </policy>
+    <policy name="ProxyNoProxy" class="Machine" displayName="$(string.ProxyNoProxy)" explainText="$(string.ProxyNoProxy_Help)" presentation="$(presentation.ProxyNoProxy)" key="Software\Policies\hyperbutler">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <elements>
+        <text id="ProxyNoProxy_Text" valueName="ProxyNoProxy" maxLength="2048" />
+      </elements>
+    </policy>
+    <policy name="ProxyNoProxy_Recommended" class="Machine" displayName="$(string.ProxyNoProxy)" explainText="$(string.ProxyNoProxy_Help)" presentation="$(presentation.ProxyNoProxy)" key="Software\Policies\hyperbutler\Recommended">
+      <parentCategory ref="hyperbutler_Recommended" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <elements>
+        <text id="ProxyNoProxy_Text" valueName="ProxyNoProxy" maxLength="2048" />
+      </elements>
+    </policy>
+    <policy name="ImportWindowsCA" class="Machine" displayName="$(string.ImportWindowsCA)" explainText="$(string.ImportWindowsCA_Help)" key="Software\Policies\hyperbutler" valueName="ImportWindowsCA">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="ImportWindowsCA_Recommended" class="Machine" displayName="$(string.ImportWindowsCA)" explainText="$(string.ImportWindowsCA_Help)" key="Software\Policies\hyperbutler\Recommended" valueName="ImportWindowsCA">
+      <parentCategory ref="hyperbutler_Recommended" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="BlockImageLoad" class="Machine" displayName="$(string.BlockImageLoad)" explainText="$(string.BlockImageLoad_Help)" key="Software\Policies\hyperbutler" valueName="BlockImageLoad">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableSandbox" class="Machine" displayName="$(string.DisableSandbox)" explainText="$(string.DisableSandbox_Help)" key="Software\Policies\hyperbutler" valueName="DisableSandbox">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableUpdateCheck" class="Machine" displayName="$(string.DisableUpdateCheck)" explainText="$(string.DisableUpdateCheck_Help)" key="Software\Policies\hyperbutler" valueName="DisableUpdateCheck">
+      <parentCategory ref="hyperbutler" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableUpdateCheck_Recommended" class="Machine" displayName="$(string.DisableUpdateCheck)" explainText="$(string.DisableUpdateCheck_Help)" key="Software\Policies\hyperbutler\Recommended" valueName="DisableUpdateCheck">
+      <parentCategory ref="hyperbutler_Recommended" />
+      <supportedOn ref="SUPPORTED_hyperbutler" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+  </policies>
+</policyDefinitions>

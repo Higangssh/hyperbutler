@@ -17,9 +17,11 @@ import (
 	"time"
 
 	"github.com/Higangssh/hyperbutler/internal/broker"
+	"github.com/Higangssh/hyperbutler/internal/daemoncfg"
 	"github.com/Higangssh/hyperbutler/internal/dockerenv"
 	"github.com/Higangssh/hyperbutler/internal/guid"
 	"github.com/Higangssh/hyperbutler/internal/netstack"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/transport"
 )
 
@@ -41,6 +43,8 @@ type ServeOptions struct {
 	// Executable and Version are this engine's hyperbutler.exe and its version, recorded
 	// in state.json (REQ-PLAT-008).
 	Executable, Version string
+	// Policy is the machine's managed policy (ADR 0013); nil reads it (policy.Load).
+	Policy *policy.Policy
 }
 
 // consoleLogMax bounds each console log file (there are two: current and previous).
@@ -69,6 +73,18 @@ func Serve(opts ServeOptions) error {
 	if err := opts.Settings.Validate(); err != nil {
 		return err
 	}
+	if opts.Policy == nil {
+		opts.Policy = policy.Load()
+	}
+	if err := PolicyError(opts.Policy); err != nil {
+		return err
+	}
+	pol := opts.Policy
+	for _, e := range pol.Errors {
+		if e.Recommended {
+			log.Warn("a recommended policy value cannot be used and is ignored", "err", e.Error())
+		}
+	}
 	l := Layout{Home: opts.Home, Data: opts.Settings.DataDir}
 	if err := MkdirPrivate(l.Home); err != nil {
 		return err
@@ -96,6 +112,7 @@ func Serve(opts ServeOptions) error {
 		Phase: PhaseStarting, PID: os.Getpid(), PIDCreated: SelfCreated(),
 		Pipe: opts.Pipe, DataDir: l.Data, Started: time.Now().UTC().Truncate(time.Millisecond),
 		ImageDir: imageDir, Executable: opts.Executable, ExecutableVersion: opts.Version,
+		PolicyDigest: pol.Digest(),
 	}}
 	// The VMs of earlier runs, whose access entries uninstall may still find.
 	if prev, err := LoadState(l); err == nil {
@@ -158,7 +175,7 @@ func Serve(opts ServeOptions) error {
 	if !subnet.IsValid() {
 		subnet = netstack.DefaultSubnet
 	}
-	dc := &DaemonConfig{Layout: l, GuestSubnet: subnet, Log: log, OnState: func(d DaemonState) {
+	dc := &DaemonConfig{Layout: l, GuestSubnet: subnet, Log: log, Policy: DaemonPolicy(pol), OnState: func(d DaemonState) {
 		pub.update(func(s *State) { s.Daemon = &d })
 	}}
 	// dockerd's environment (REQ-UX-009): proxies and CA certificates, built from
@@ -173,9 +190,9 @@ func Serve(opts ServeOptions) error {
 			s = opts.Settings
 			log.Warn("dockerd environment: settings.json unreadable; using the settings of the start", "err", err)
 		}
-		dj, _ := ReadDaemonJSON(l, subnet) // only for NO_PROXY; an invalid file adds nothing
+		dj, _ := ReadDaemonJSON(l, dc.opts()) // only for NO_PROXY; an invalid file adds nothing
 		t0 := time.Now()
-		doc, st := BuildDockerdEnv(s, envNet, dj, l.CAExtraPath())
+		doc, st := BuildDockerdEnv(s.WithPolicy(pol), envNet, daemoncfg.WithPolicy(dj, dc.Policy), l.CAExtraPath())
 		log.Info("dockerd environment built", "caImport", st.CAImport, "caCerts", st.CACerts, "caSkipped", st.CASkipped,
 			"caStats", fmt.Sprintf("%+v", st.CAStats), "took", time.Since(t0).Round(time.Millisecond))
 		return doc, st
@@ -250,6 +267,7 @@ func Serve(opts ServeOptions) error {
 		Disk: l, DiskSize: opts.Settings.DiskSize,
 		Net: netCfg, ConsoleLog: console, Logger: log, Backend: opts.Backend,
 		DaemonConfig: dc,
+		Admit:        PolicyAdmit(pol),
 		OnGrant: func(_ string, rid guid.GUID) {
 			predicted = strings.ToLower(rid.String())
 			pub.update(func(s *State) { s.RecordRuntimeID(predicted) })

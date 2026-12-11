@@ -1,0 +1,2 @@
+go test fuzz v1
+string("[fd00::1]:5000/x@sha256:00")

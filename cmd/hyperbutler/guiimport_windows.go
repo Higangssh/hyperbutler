@@ -189,6 +189,9 @@ func (g *guiImporter) planned() (*desktopimport.Importer, *desktopimport.Plan, e
 
 // Check is import --from-desktop's free-space check for these items.
 func (g *guiImporter) Check(_ context.Context, ids []string) error {
+	if err := importPolicy(selection(ids)); err != nil {
+		return err
+	}
 	im, plan, err := g.planned()
 	if err != nil {
 		return err
@@ -212,6 +215,9 @@ func (g *guiImporter) Run(ctx context.Context, ids []string, progress func(bridg
 	// The window ran Check first, or the user chose to start anyway, so Run does not
 	// refuse on space again. It takes the import lock itself.
 	sel := selection(ids)
+	if err := importPolicy(sel); err != nil {
+		return bridge.ImportResult{}, err
+	}
 	sel.ForceSpace = true
 	total, done := len(sel.Images)+len(sel.Volumes), 0
 	var bytes int64

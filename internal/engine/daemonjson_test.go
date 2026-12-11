@@ -354,3 +354,43 @@ func TestDaemonConfigDefaults(t *testing.T) {
 		}
 	})
 }
+
+// TestDaemonConfigPolicy: every file sent has the policy's keys, and the state says so
+// when the guest refused them all and dockerd runs without them.
+func TestDaemonConfigPolicy(t *testing.T) {
+	ctx := context.Background()
+	keys := []daemoncfg.PolicyKey{{Key: "registry-mirrors", Policy: "RegistryMirrors", Value: []byte(`["https://m.corp"]`)}}
+
+	dc, g, states := newDaemonTest(t)
+	dc.Policy = keys
+	writeUser(t, dc, `{"debug":true}`)
+	dc.Connected(ctx, g)
+	if last := g.got[len(g.got)-1]; !bytes.Contains(last, []byte("https://m.corp")) || !bytes.Contains(last, []byte(`"debug"`)) {
+		t.Errorf("sent %s", last)
+	}
+	if st := (*states)[len(*states)-1]; st.PolicyMissing || st.Source != DaemonFile {
+		t.Errorf("%+v", st)
+	}
+
+	// A user file that sets a held key is set aside; the policy's keys still go.
+	dc, g, states = newDaemonTest(t)
+	dc.Policy = keys
+	writeUser(t, dc, `{"registry-mirrors":["https://mine"]}`)
+	dc.Connected(ctx, g)
+	last := g.got[len(g.got)-1]
+	if bytes.Contains(last, []byte("mine")) || !bytes.Contains(last, []byte("https://m.corp")) {
+		t.Errorf("sent %s", last)
+	}
+	if st := (*states)[len(*states)-1]; !strings.Contains(st.Error, "policy") || st.PolicyMissing {
+		t.Errorf("%+v", st)
+	}
+
+	// dockerd refuses everything with the policy's keys: it runs without them, and says so.
+	dc, g, states = newDaemonTest(t)
+	dc.Policy = keys
+	g.refuse = "m.corp"
+	dc.Connected(ctx, g)
+	if st := (*states)[len(*states)-1]; !st.PolicyMissing {
+		t.Errorf("policy keys not in effect, state %+v", st)
+	}
+}

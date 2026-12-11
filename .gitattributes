@@ -16,3 +16,5 @@
 *.efi  binary
 *.png  binary
 *.ico  binary
+*.admx text eol=crlf
+*.adml text eol=crlf
