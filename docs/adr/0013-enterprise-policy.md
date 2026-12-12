@@ -332,6 +332,16 @@ before implementation; see "Review of the wire interface" below.
     `OpOpenEndpoint`, which it closes anyway. An older broker refuses the unknown verb
     and ends that connection, and the client reads that as no capabilities. This
     costs no extra connection.
+    The old broker logs a warning ("malformed request") for each such start; that
+    cannot change in a broker already installed, and it stops with the upgrade.
+  - The new error codes go only to a start that set `FeaturePolicy` (a sandbox start
+    may set it, never with a hash). A client from before phase 2 refuses an error code
+    it does not know and reports a lost broker, so a start without the bit gets every
+    policy refusal as protocol 1's `CodeAccessDenied`, with the same message
+    ("this machine has a managed policy; update hyperbutler").
+  - Start and status replies for a VM with a hash carry the new `PolicyHash` tag. An
+    older `hyperbutler status` or `doctor` run against a VM a newer engine started
+    reads that as a lost broker. This needs two releases' binaries on one machine.
   - With a broker that does not advertise it, an older broker with phase 1 only, the
     engine keeps phase 1's advisory behaviour. `doctor` then says the broker cannot
     enforce the policy and that an admin must upgrade it (REQ-POL-005). Every start

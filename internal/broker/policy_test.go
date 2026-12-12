@@ -73,7 +73,9 @@ func TestStartPolicy(t *testing.T) {
 	none := start
 	none.PolicyHash = policy.Hash{}
 	wantCode(t, ss.do(none), proto.CodePolicyChanged)
-	wantCode(t, ss.do(proto.Request{Op: proto.OpStart}), proto.CodePolicyUnsupported)
+	// A client without FeaturePolicy predates the policy codes: protocol 1's code.
+	wantCode(t, ss.do(proto.Request{Op: proto.OpStart}), proto.CodeAccessDenied)
+	wantCode(t, ss.do(proto.Request{Op: proto.OpStart, Features: proto.FeaturePolicy}), proto.CodePolicyChanged)
 	if be.Starts[sidA] != 0 {
 		t.Fatal("a refused start booted a VM")
 	}
@@ -106,9 +108,18 @@ func TestStartPolicyRefusals(t *testing.T) {
 		"store error": {&fakePolicy{pol: allowList("ghcr.io"), err: errors.New("denied")},
 			proto.Request{Op: proto.OpStart, Features: proto.FeaturePolicy}, proto.CodeInternal},
 		"sandbox off": {&fakePolicy{pol: &policy.Policy{Mandatory: policy.Values{DisableSandbox: policy.Bool{Set: true, V: true}}}},
-			proto.Request{Op: proto.OpStart, Slot: 1}, proto.CodePolicyDenied},
+			proto.Request{Op: proto.OpStart, Slot: 1, Features: proto.FeaturePolicy}, proto.CodePolicyDenied},
 		"sandbox, invalid policy": {&fakePolicy{pol: &policy.Policy{Errors: []policy.KeyError{{Name: policy.NameDisableSandbox, Err: "bad"}}}},
-			proto.Request{Op: proto.OpStart, Slot: 1}, proto.CodePolicyInvalid},
+			proto.Request{Op: proto.OpStart, Slot: 1, Features: proto.FeaturePolicy}, proto.CodePolicyInvalid},
+		// Without FeaturePolicy every refusal uses a code protocol 1 has.
+		"old client, sandbox off": {&fakePolicy{pol: &policy.Policy{Mandatory: policy.Values{DisableSandbox: policy.Bool{Set: true, V: true}}}},
+			proto.Request{Op: proto.OpStart, Slot: 1}, proto.CodeAccessDenied},
+		"old client, invalid": {&fakePolicy{pol: &policy.Policy{Errors: []policy.KeyError{{Name: policy.NameRegistryAllowList, Err: "bad"}}}},
+			proto.Request{Op: proto.OpStart}, proto.CodeAccessDenied},
+		"old client, too large": {&fakePolicy{pol: allowList("ghcr.io"), roots: policy.Roots{Trusted: big}},
+			proto.Request{Op: proto.OpStart}, proto.CodeAccessDenied},
+		"old client, hash": {&fakePolicy{pol: allowList("ghcr.io")},
+			proto.Request{Op: proto.OpStart}, proto.CodeAccessDenied},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, be := newTestServer(t, Config{validateDataDir: acceptAll, Policy: c.src})

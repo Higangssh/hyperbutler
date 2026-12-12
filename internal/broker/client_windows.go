@@ -183,8 +183,8 @@ func openEndpoint(ctx context.Context, shared string) (proto.Reply, uint32, stri
 		r, err := sc.Do(proto.Request{Op: proto.OpOpenEndpoint})
 		var caps uint32
 		if err == nil {
-			if cr, cerr := sc.Do(proto.Request{Op: proto.OpCapabilities}); cerr == nil {
-				caps = cr.Capabilities
+			if caps, err = askCapabilities(sc); err != nil {
+				err = fmt.Errorf("broker: ask its capabilities: %w", err)
 			}
 		}
 		_ = sc.Close()
@@ -201,6 +201,25 @@ func openEndpoint(ctx context.Context, shared string) (proto.Reply, uint32, stri
 		case <-time.After(wait):
 		}
 	}
+}
+
+// askCapabilities asks the broker on sc for its Cap* bits. A broker from before
+// OpCapabilities answers CodeBadRequest and ends the connection, which can also discard
+// that reply before it is read: both mean no capabilities. Any other failure (no reply
+// in time, a busy broker) is returned, so that a current broker is not taken for an old
+// one, which would turn its policy into advice.
+func askCapabilities(sc *Client) (uint32, error) {
+	r, err := sc.Do(proto.Request{Op: proto.OpCapabilities})
+	var re *ReplyError
+	switch {
+	case err == nil:
+		return r.Capabilities, nil
+	case errors.As(err, &re) && re.Code == proto.CodeBadRequest:
+		return 0, nil
+	case errors.Is(err, ErrLost):
+		return 0, nil
+	}
+	return 0, err
 }
 
 // dialPipe connects to one broker pipe after checking its owner, which it returns.

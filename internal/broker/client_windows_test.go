@@ -5,6 +5,7 @@ package broker
 import (
 	"context"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Higangssh/hyperbutler/internal/broker/proto"
 	"github.com/Higangssh/hyperbutler/internal/policy"
+	"github.com/Higangssh/hyperbutler/internal/winipc"
 )
 
 // TestClientEndToEnd drives a broker on a real pipe (fake backend) through the client,
@@ -103,10 +105,11 @@ func TestTrustedPipeOwner(t *testing.T) {
 // a broker that reads no policy, CapPolicy1 from one that does.
 func TestClientCapabilities(t *testing.T) {
 	for _, withPolicy := range []bool{false, true} {
-		e, s, _ := serveEndpoints(t)
+		var cfg Config
 		if withPolicy {
-			s.cfg.Policy = &fakePolicy{pol: &policy.Policy{}}
+			cfg.Policy = &fakePolicy{pol: &policy.Policy{}}
 		}
+		e, _, _ := serveEndpointsWith(t, cfg)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		c, err := Dial(ctx, e.Name())
 		cancel()
@@ -120,5 +123,89 @@ func TestClientCapabilities(t *testing.T) {
 			t.Fatalf("version %d, %v", v, err)
 		}
 		_ = c.Close()
+	}
+}
+
+// scriptedShared serves a fake shared endpoint on a fresh pipe: each connection gets an
+// open-endpoint reply, then afterOpen decides what the capabilities request gets
+// (a reply frame, or nil to end the connection without one). It counts connections.
+func scriptedShared(t *testing.T, afterOpen func(n int) []byte) (string, *atomic.Int32) {
+	t.Helper()
+	name := testPipeName(t)
+	ln, err := winipc.ListenPipe(name, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var conns atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			n := int(conns.Add(1))
+			go func() {
+				defer c.Close()
+				var buf [proto.MaxFrameSize]byte
+				if _, err := proto.ReadFrame(c, &buf); err != nil {
+					return
+				}
+				b, _ := proto.EncodeReply(proto.Reply{Type: proto.ReplyFlag | uint8(proto.OpOpenEndpoint), PipeName: `\.\pipe\x`})
+				if _, err := c.Write(b); err != nil {
+					return
+				}
+				if _, err := proto.ReadFrame(c, &buf); err != nil {
+					return
+				}
+				if b := afterOpen(n); b != nil {
+					_, _ = c.Write(b)
+				}
+			}()
+		}
+	}()
+	return name, &conns
+}
+
+func errFrame(t *testing.T, code proto.Code) []byte {
+	b, err := proto.EncodeReply(proto.Reply{Type: proto.TypeError, Code: code, Message: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A broker from before OpCapabilities refuses the verb (CodeBadRequest) and ends the
+// connection, with or without the reply read: no capabilities, one connection. A busy
+// broker is asked again rather than taken for an old one.
+func TestOpenEndpointCapabilities(t *testing.T) {
+	for name, c := range map[string]struct {
+		after     func(n int) []byte
+		caps      uint32
+		wantConns int32
+	}{
+		"old broker":       {func(int) []byte { return errFrame(t, proto.CodeBadRequest) }, 0, 1},
+		"old broker, gone": {func(int) []byte { return nil }, 0, 1},
+		"current broker": {func(int) []byte {
+			b, _ := proto.EncodeReply(proto.Reply{Type: proto.ReplyFlag | uint8(proto.OpCapabilities), Capabilities: proto.CapPolicy1})
+			return b
+		}, proto.CapPolicy1, 1},
+		"busy, then current": {func(n int) []byte {
+			if n == 1 {
+				return errFrame(t, proto.CodeBusy)
+			}
+			b, _ := proto.EncodeReply(proto.Reply{Type: proto.ReplyFlag | uint8(proto.OpCapabilities), Capabilities: proto.CapPolicy1})
+			return b
+		}, proto.CapPolicy1, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pipe, conns := scriptedShared(t, c.after)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, caps, _, err := openEndpoint(ctx, pipe)
+			if err != nil || caps != c.caps || conns.Load() != c.wantConns {
+				t.Fatalf("caps %#x, %d connections, %v", caps, conns.Load(), err)
+			}
+		})
 	}
 }

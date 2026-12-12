@@ -291,7 +291,7 @@ func TestStartRejectsInvalid(t *testing.T) {
 		"memory low":          {Op: OpStart, MemoryMB: MinMemoryMB - 1},
 		"unknown feature":     {Op: OpStart, Features: 0x20},
 		"hash, no feature":    {Op: OpStart, PolicyHash: policy.Hash{1}},
-		"sandbox policy":      {Op: OpStart, Slot: 1, Features: FeaturePolicy},
+		"sandbox policy hash": {Op: OpStart, Slot: 1, Features: FeaturePolicy, PolicyHash: policy.Hash{1}},
 		"net without bit":     {Op: OpStart, NetMTU: 1500},
 		"addr without bit":    {Op: OpStart, NetAddr: [4]byte{10}},
 		"flags without bit":   {Op: OpStart, NetFlags: NetOffload},

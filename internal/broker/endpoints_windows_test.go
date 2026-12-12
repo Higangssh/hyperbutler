@@ -40,8 +40,16 @@ func callShared(t *testing.T, s *Server, p Peer, reqs ...proto.Request) []proto.
 // endpoints, on fresh pipe names.
 func serveEndpoints(t *testing.T) (*Endpoints, *Server, *FakeBackend) {
 	t.Helper()
+	return serveEndpointsWith(t, Config{})
+}
+
+// serveEndpointsWith is serveEndpoints with cfg's other fields (the caller and Logf
+// are set here), set before anything serves.
+func serveEndpointsWith(t *testing.T, cfg Config) (*Endpoints, *Server, *FakeBackend) {
+	t.Helper()
 	me := currentSID(t)
-	s, be := newTestServer(t, Config{AllowedSIDs: []string{me}, Logf: t.Logf})
+	cfg.AllowedSIDs, cfg.Logf = []string{me}, t.Logf
+	s, be := newTestServer(t, cfg)
 	e, err := ListenEndpoints(s, EndpointsConfig{Name: testPipeName(t), Instances: 2, UserInstances: 2})
 	if err != nil {
 		t.Fatal(err)

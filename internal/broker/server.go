@@ -334,8 +334,8 @@ var internalErrorFrame = func() []byte {
 // stream can no longer be trusted to be in sync.
 //
 // owner says which endpoint the connection came in on (ADR 0004 rule 5). With owner
-// empty it is the shared endpoint, which any allowed caller may use for the version
-// and open-endpoint verbs only; every VM verb is refused there, so no VM state and no
+// empty it is the shared endpoint, which any allowed caller may use for the version,
+// capabilities and open-endpoint verbs only; every VM verb is refused there, so no VM state and no
 // secret is ever sent on it. Otherwise it is owner's own endpoint: the caller's token
 // SID must be owner, every verb but open-endpoint is served, and status replies carry
 // the running VM's secret.
@@ -495,7 +495,7 @@ func (s *Server) handleShared(sid string, req proto.Request) proto.Reply {
 		}
 		return proto.Reply{Type: okType(req.Op), PipeName: name}
 	}
-	return errorReply(proto.CodeWrongEndpoint, "open your own endpoint first; the shared endpoint serves only version and open-endpoint")
+	return errorReply(proto.CodeWrongEndpoint, "open your own endpoint first; the shared endpoint serves only version, capabilities and open-endpoint")
 }
 
 // errRefusedEarly wraps the error of a connection refused before its first frame, whose
@@ -866,8 +866,8 @@ func (s *Server) internal(what string, err error) proto.Reply {
 	return errorReply(proto.CodeInternal, what+" failed")
 }
 
-// versionReply advertises the protocol version, the broker's version and its
-// capabilities.
+// versionReply advertises the protocol version and the broker's version. Its fields
+// never change (proto.TestVersionReplyFrozen): capabilities have their own verb.
 func (s *Server) versionReply() proto.Reply {
 	return proto.Reply{Type: okType(proto.OpVersion), ProtoVersion: proto.Version, BrokerVersion: s.cfg.Version}
 }
@@ -890,6 +890,11 @@ func (s *Server) capabilitiesReply() proto.Reply {
 // DisableSandbox. Every refusal comes before anything is booted.
 func (s *Server) startPolicy(req proto.Request) (policy.Hash, *proto.Reply) {
 	refuse := func(c proto.Code, msg string) (policy.Hash, *proto.Reply) {
+		if c >= proto.CodePolicyInvalid && req.Features&proto.FeaturePolicy == 0 {
+			// A client from before phase 2 refuses a code it does not know and reports
+			// a lost broker; protocol 1's CodeAccessDenied carries the message to it.
+			c = proto.CodeAccessDenied
+		}
 		r := errorReply(c, msg)
 		return policy.Hash{}, &r
 	}

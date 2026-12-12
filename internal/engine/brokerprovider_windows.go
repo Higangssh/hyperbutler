@@ -189,7 +189,14 @@ func (p *brokerProvider) Boot(ctx context.Context, bs BootSpec) (_ Lease, _ Runt
 // reads the new one (REQ-POL-005). A broker without CapPolicy1 gets a plain start;
 // info.PolicyAdvisory then says the machine's policy applies in this engine only.
 func (p *brokerProvider) startWithPolicy(c brokerClient, req proto.Request, bs BootSpec, info *RuntimeInfo) (proto.Reply, error) {
-	if bs.Slot != 0 || bs.Policy == nil {
+	if bs.Slot != 0 {
+		// A session gets no document; the bit says this engine knows the policy codes.
+		if c.Capabilities()&proto.CapPolicy1 != 0 {
+			req.Features |= proto.FeaturePolicy
+		}
+		return c.Start(req)
+	}
+	if bs.Policy == nil {
 		return c.Start(req)
 	}
 	doc, err := bs.Policy()

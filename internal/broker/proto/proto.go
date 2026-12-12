@@ -71,8 +71,8 @@ const (
 	OpPause Op = 7
 	// OpOpenEndpoint asks the shared endpoint for the caller's own endpoint (ADR 0004
 	// rule 5): the broker creates it if it does not exist yet and replies with its pipe
-	// name. It is the only verb besides OpVersion that the shared endpoint serves, and
-	// the only one a per-user endpoint refuses.
+	// name. The shared endpoint serves it, OpVersion and OpCapabilities only; it is the
+	// only verb a per-user endpoint refuses.
 	OpOpenEndpoint Op = 8
 	// OpCapabilities asks which Cap* bits the broker has (ADR 0013, phase 2). It is a
 	// verb of its own because the version reply must stay as protocol 1 had it: an
@@ -150,10 +150,13 @@ const (
 	FeatureDaemonConfig
 	// FeatureBlankDisk says the data disk was never written: the guest may format it.
 	FeatureBlankDisk
-	// FeaturePolicy says the client delivers guest policy documents of format 1 (ADR
-	// 0013, phase 2), and that the request's PolicyHash is the client's own hash of the
-	// machine's document (none: the client found no document). A client sets it only
-	// when the broker's capabilities reply has CapPolicy1.
+	// FeaturePolicy says the client knows the policy error codes (CodePolicyInvalid and
+	// after) and, for the Docker VM, delivers guest policy documents of format 1 (ADR
+	// 0013, phase 2): the request's PolicyHash is the client's own hash of the machine's
+	// document (none: the client found no document). A sandbox slot may set it, never
+	// with a hash. A client sets it only when the broker's capabilities reply has
+	// CapPolicy1. A start without it is refused with protocol 1's codes only, which every
+	// client decodes.
 	FeaturePolicy
 	allFeatures = FeatureNet | FeatureShare | FeatureDaemonConfig | FeatureBlankDisk | FeaturePolicy
 )
@@ -209,7 +212,8 @@ const (
 	CodeDiskRejected         Code = 12 // the data disk below the data location failed its checks
 	CodeLeaseHeld            Code = 13 // the VM runs under another connection's lease
 	// CodeWrongEndpoint: the verb is not served on this endpoint. The shared endpoint
-	// serves only version and open-endpoint; a per-user endpoint serves everything else.
+	// serves only version, capabilities and open-endpoint; a per-user endpoint serves
+	// everything else.
 	CodeWrongEndpoint Code = 14
 	// CodeEndpointSquatted: the caller's per-user pipe name is already taken by a pipe
 	// the broker did not create. The broker does not fall back to another name.
@@ -704,8 +708,8 @@ func (r *Request) Validate() error {
 		// A sandbox session gets neither the bind-mount file server, nor dockerd's
 		// configuration, nor the host gateway (ADR 0009: the project is copied in, and a
 		// session never reaches the host's loopback).
-		if r.Slot != 0 && (r.Features&(FeatureShare|FeatureDaemonConfig|FeaturePolicy) != 0 || r.NetFlags&NetHostGateway != 0) {
-			return invalid("start: slot %d: share, daemon config, policy and host gateway are for the Docker VM only", r.Slot)
+		if r.Slot != 0 && (r.Features&(FeatureShare|FeatureDaemonConfig) != 0 || !r.PolicyHash.IsZero() || r.NetFlags&NetHostGateway != 0) {
+			return invalid("start: slot %d: share, daemon config, a policy hash and host gateway are for the Docker VM only", r.Slot)
 		}
 		if !r.PolicyHash.IsZero() && r.Features&FeaturePolicy == 0 {
 			return invalid("start: a policy hash without FeaturePolicy")

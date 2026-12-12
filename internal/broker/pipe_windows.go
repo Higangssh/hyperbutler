@@ -60,7 +60,7 @@ type PipeConfig struct {
 	// ClientSID is the only user that may connect, and the pipe is that user's own
 	// endpoint: Serve serves every VM verb on it, for that user only. Empty means
 	// interactive users, and the pipe is the shared endpoint: Serve serves only the
-	// version and open-endpoint verbs on it (ADR 0004 rule 5).
+	// version, capabilities and open-endpoint verbs on it (ADR 0004 rule 5).
 	ClientSID string
 	// Instances is the number of concurrent connections (1..16, default 4).
 	Instances int
