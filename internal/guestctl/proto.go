@@ -78,6 +78,10 @@ const (
 	// (internal/dockerenv.Doc). Chunks get no reply.
 	TEnvChunk  Type = 0x09
 	TEnvCommit Type = 0x0a
+	// TPolicyChunk and TPolicyCommit carry the guest policy document (ADR 0013, phase
+	// 2), in the same way. Chunks get no reply.
+	TPolicyChunk  Type = 0x0b
+	TPolicyCommit Type = 0x0c
 )
 
 // Guest to host.
@@ -93,6 +97,7 @@ const (
 	RShutdown Type = 0x87
 	RDaemon   Type = 0x88 // reply to TDaemonCommit
 	REnv      Type = 0x89 // reply to TEnvCommit
+	RPolicy   Type = 0x8a // reply to TPolicyCommit
 )
 
 func (t Type) String() string {
@@ -117,6 +122,10 @@ func (t Type) String() string {
 		return "env-chunk"
 	case TEnvCommit:
 		return "env-commit"
+	case TPolicyChunk:
+		return "policy-chunk"
+	case TPolicyCommit:
+		return "policy-commit"
 	case RHello:
 		return "hello-reply"
 	case RStatus:
@@ -135,6 +144,8 @@ func (t Type) String() string {
 		return "daemon-result"
 	case REnv:
 		return "env-result"
+	case RPolicy:
+		return "policy-result"
 	}
 	return fmt.Sprintf("type(0x%02x)", uint8(t))
 }
@@ -198,7 +209,10 @@ const (
 	// FeatureDockerdEnv: the guest installs a host-sent dockerd environment (proxies,
 	// CA certificates) and restarts dockerd when it changes.
 	FeatureDockerdEnv Features = 1 << 5
-	knownFeatures              = FeatureGuard | FeatureTrim | FeatureCacheTrim | FeatureShutdown | FeatureDaemonConfig | FeatureDockerdEnv
+	// FeaturePolicy: the guest enforces guest policy documents of format 1 (ADR 0013,
+	// phase 2). A host sends policy frames only to a guest that says so.
+	FeaturePolicy     Features = 1 << 6
+	knownFeatures              = FeatureGuard | FeatureTrim | FeatureCacheTrim | FeatureShutdown | FeatureDaemonConfig | FeatureDockerdEnv | FeaturePolicy
 	statusPayloadSize          = 8 + 17*8
 )
 
@@ -371,6 +385,67 @@ type EnvCommit struct {
 // (DaemonRejected: the guest refused the document).
 type EnvResult DaemonResult
 
+// The guest policy document transfer (ADR 0013, phase 2) works like the others, with
+// its own types and buffer. The guest installs a document only when its SHA-256 is the
+// hash on its kernel command line (policy.CmdlineKey), and only once: the same document
+// again is PolicyOK (a reconnect), another is PolicyMismatch. A commit has no flags.
+const (
+	// MaxPolicyDoc bounds a document on the wire (policy.MaxGuestDoc).
+	MaxPolicyDoc = 1 << 20
+)
+
+// PolicyChunk is part of a guest policy document.
+type PolicyChunk struct {
+	Offset uint32
+	Data   []byte // 1..DaemonChunkData bytes
+}
+
+// PolicyCommit installs the policy chunks sent since the last PolicyCommit.
+type PolicyCommit struct {
+	Size   uint32
+	SHA256 [32]byte
+}
+
+// PolicyCode is the outcome of a PolicyCommit.
+type PolicyCode uint32
+
+const (
+	// PolicyOK: the document is installed (now or before).
+	PolicyOK PolicyCode = 0
+	// PolicyBadTransfer: the chunks do not match the commit's size or hash.
+	PolicyBadTransfer PolicyCode = 1
+	// PolicyMismatch: the document's hash is not the command line's, or another
+	// document is installed already.
+	PolicyMismatch PolicyCode = 2
+	// PolicyNotEnforced: the command line has no policy hash; the bytes were dropped.
+	PolicyNotEnforced PolicyCode = 3
+	// PolicyMalformed: the hash matches but the document does not decode (a broker bug).
+	PolicyMalformed PolicyCode = 4
+	maxPolicyCode              = PolicyMalformed
+)
+
+func (c PolicyCode) String() string {
+	switch c {
+	case PolicyOK:
+		return "ok"
+	case PolicyBadTransfer:
+		return "bad transfer"
+	case PolicyMismatch:
+		return "hash mismatch"
+	case PolicyNotEnforced:
+		return "not enforced"
+	case PolicyMalformed:
+		return "malformed document"
+	}
+	return fmt.Sprintf("policy code %d", uint32(c))
+}
+
+// PolicyResult answers a PolicyCommit. Message is guest text, untrusted.
+type PolicyResult struct {
+	Code    PolicyCode
+	Message string // at most MaxDaemonMessage bytes
+}
+
 // DaemonResult answers a DaemonCommit. Message is guest text (dockerd's complaint, for
 // example) and untrusted: the host shows it escaped.
 type DaemonResult struct {
@@ -399,6 +474,9 @@ func (DaemonResult) Type() Type     { return RDaemon }
 func (EnvChunk) Type() Type         { return TEnvChunk }
 func (EnvCommit) Type() Type        { return TEnvCommit }
 func (EnvResult) Type() Type        { return REnv }
+func (PolicyChunk) Type() Type      { return TPolicyChunk }
+func (PolicyCommit) Type() Type     { return TPolicyCommit }
+func (PolicyResult) Type() Type     { return RPolicy }
 
 func (Hello) size() int            { return 4 }
 func (Budget) size() int           { return 24 }
@@ -419,6 +497,9 @@ func (DaemonResult) size() int     { return 16 + MaxDaemonMessage }
 func (EnvChunk) size() int         { return 8 + DaemonChunkData }
 func (EnvCommit) size() int        { return 40 }
 func (EnvResult) size() int        { return 16 + MaxDaemonMessage }
+func (PolicyChunk) size() int      { return 8 + DaemonChunkData }
+func (PolicyCommit) size() int     { return 40 }
+func (PolicyResult) size() int     { return 16 + MaxDaemonMessage }
 
 var be = binary.BigEndian
 
@@ -493,9 +574,16 @@ func (m DaemonCommit) put(b []byte) {
 	copy(b[8:], m.SHA256[:])
 }
 
-func (m EnvChunk) put(b []byte)  { DaemonChunk(m).put(b) }
-func (m EnvCommit) put(b []byte) { DaemonCommit(m).put(b) }
-func (m EnvResult) put(b []byte) { DaemonResult(m).put(b) }
+func (m EnvChunk) put(b []byte)    { DaemonChunk(m).put(b) }
+func (m EnvCommit) put(b []byte)   { DaemonCommit(m).put(b) }
+func (m EnvResult) put(b []byte)   { DaemonResult(m).put(b) }
+func (m PolicyChunk) put(b []byte) { DaemonChunk(m).put(b) }
+func (m PolicyCommit) put(b []byte) {
+	DaemonCommit{Size: m.Size, SHA256: m.SHA256}.put(b)
+}
+func (m PolicyResult) put(b []byte) {
+	DaemonResult{Code: DaemonCode(m.Code), Message: m.Message}.put(b)
+}
 
 func (m DaemonResult) put(b []byte) {
 	be.PutUint32(b, uint32(m.Code))
@@ -583,6 +671,18 @@ func validate(m Msg) error {
 		if err := validate(DaemonResult(v)); err != nil {
 			return fmt.Errorf("%w: env result", ErrMalformed)
 		}
+	case PolicyChunk:
+		if len(v.Data) == 0 || len(v.Data) > DaemonChunkData || uint64(v.Offset)+uint64(len(v.Data)) > MaxPolicyDoc {
+			return fmt.Errorf("%w: policy chunk of %d bytes at %d", ErrMalformed, len(v.Data), v.Offset)
+		}
+	case PolicyCommit:
+		if v.Size > MaxPolicyDoc {
+			return fmt.Errorf("%w: policy commit", ErrMalformed)
+		}
+	case PolicyResult:
+		if v.Code > maxPolicyCode || len(v.Message) > MaxDaemonMessage {
+			return fmt.Errorf("%w: policy result", ErrMalformed)
+		}
 	case TrimRequest, CacheTrimRequest, Ping, Pong, ShutdownRequest, ShutdownAccepted:
 	default:
 		return fmt.Errorf("%w: unknown message %T", ErrMalformed, m)
@@ -593,7 +693,7 @@ func validate(m Msg) error {
 // requestType reports the host types an ErrorReply may refuse. Hello and chunks get no
 // reply.
 func requestType(t Type) bool {
-	return t >= TBudget && t <= TShutdown || t == TDaemonCommit || t == TEnvCommit
+	return t >= TBudget && t <= TShutdown || t == TDaemonCommit || t == TEnvCommit || t == TPolicyCommit
 }
 
 // Append appends the frame for m with sequence number seq to dst.
@@ -705,6 +805,12 @@ func decodePayload(t Type, p []byte, dir Direction) (Msg, error) {
 		m = EnvCommit{}
 	case dir == FromGuest && t == REnv:
 		m = EnvResult{}
+	case dir == FromHost && t == TPolicyChunk:
+		m = PolicyChunk{}
+	case dir == FromHost && t == TPolicyCommit:
+		m = PolicyCommit{}
+	case dir == FromGuest && t == RPolicy:
+		m = PolicyResult{}
 	default:
 		return nil, fmt.Errorf("%w: type %v not valid in this direction", ErrMalformed, t)
 	}
@@ -746,6 +852,29 @@ func decodePayload(t Type, p []byte, dir Direction) (Msg, error) {
 			return nil, bad
 		}
 		return EnvResult(r.(DaemonResult)), nil
+	case PolicyChunk:
+		c, err := decodePayload(TDaemonChunk, p, FromHost)
+		if err != nil {
+			return nil, bad
+		}
+		return PolicyChunk(c.(DaemonChunk)), nil
+	case PolicyCommit:
+		c, err := decodePayload(TDaemonCommit, p, FromHost)
+		if err != nil || c.(DaemonCommit).Flags != 0 {
+			return nil, bad
+		}
+		d := c.(DaemonCommit)
+		return PolicyCommit{Size: d.Size, SHA256: d.SHA256}, nil
+	case PolicyResult:
+		r, err := decodePayload(RDaemon, p, FromGuest)
+		if err != nil {
+			return nil, bad
+		}
+		d := r.(DaemonResult)
+		if d.Flags != 0 || d.Duration != 0 {
+			return nil, bad
+		}
+		return PolicyResult{Code: PolicyCode(d.Code), Message: d.Message}, nil
 	case Hello:
 		return Hello{Min: be.Uint16(p), Max: be.Uint16(p[2:])}, nil
 	case Budget:

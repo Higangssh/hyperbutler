@@ -88,6 +88,7 @@ type Client struct {
 
 	daemonMu chan struct{} // one daemon.json transfer at a time
 	envMu    chan struct{} // one dockerd environment transfer at a time
+	policyMu chan struct{} // one policy document transfer at a time
 
 	wake   chan struct{} // the writer has work
 	reqs   chan []byte
@@ -110,7 +111,7 @@ func NewClient(ctx context.Context, conn net.Conn, cfg ClientConfig) (*Client, e
 		conn: conn, cfg: cfg, pending: make(map[uint32]*call),
 		wake: make(chan struct{}, 1), reqs: make(chan []byte, cfg.MaxInflight),
 		closed: make(chan struct{}), done: make(chan struct{}),
-		daemonMu: make(chan struct{}, 1), envMu: make(chan struct{}, 1),
+		daemonMu: make(chan struct{}, 1), envMu: make(chan struct{}, 1), policyMu: make(chan struct{}, 1),
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
@@ -313,6 +314,36 @@ func (c *Client) DockerdEnv(ctx context.Context, data []byte, restart bool) (Env
 		return EnvResult{}, err
 	}
 	return m.(EnvResult), nil
+}
+
+// Policy sends data as the guest policy document (ADR 0013, phase 2) and waits for the
+// guest's verdict. A guest without FeaturePolicy refuses it (RefusedError) without a
+// frame being sent: an older guest would drop the connection on the unknown type.
+func (c *Client) Policy(ctx context.Context, data []byte) (PolicyResult, error) {
+	if len(data) == 0 || len(data) > MaxPolicyDoc {
+		return PolicyResult{}, fmt.Errorf("guestctl: a policy document of %d bytes (1..%d)", len(data), MaxPolicyDoc)
+	}
+	if c.hello.Features&FeaturePolicy == 0 {
+		return PolicyResult{}, &RefusedError{Code: ErrUnsupported}
+	}
+	select {
+	case c.policyMu <- struct{}{}:
+	case <-ctx.Done():
+		return PolicyResult{}, ctx.Err()
+	}
+	defer func() { <-c.policyMu }()
+	for off := 0; off < len(data); off += DaemonChunkData {
+		end := min(off+DaemonChunkData, len(data))
+		if err := c.post(ctx, PolicyChunk{Offset: uint32(off), Data: data[off:end]}); err != nil {
+			return PolicyResult{}, err
+		}
+	}
+	commit := PolicyCommit{Size: uint32(len(data)), SHA256: sha256.Sum256(data)} //nolint:gosec // G115: len(data) <= MaxPolicyDoc, checked on entry
+	m, err := c.request(ctx, commit, RPolicy, 0)
+	if err != nil {
+		return PolicyResult{}, err
+	}
+	return m.(PolicyResult), nil
 }
 
 // post queues a message that gets no reply, in order with requests.
@@ -563,6 +594,8 @@ func requestFor(reply Type) Type {
 		return TDaemonCommit
 	case REnv:
 		return TEnvCommit
+	case RPolicy:
+		return TPolicyCommit
 	}
 	return 0
 }

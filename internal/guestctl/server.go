@@ -55,6 +55,15 @@ type EnvConfigurer interface {
 	ApplyDockerdEnv(ctx context.Context, data []byte, restart bool) EnvResult
 }
 
+// PolicyInstaller is implemented by a Handler that enforces guest policy documents
+// (ADR 0013, phase 2). Server calls ApplyPolicy from a worker goroutine, one at a time
+// per connection, with a document whose size and SHA-256 matched the commit; the
+// Handler checks it against the kernel command line. The guest daemon advertises
+// FeaturePolicy only with such a Handler.
+type PolicyInstaller interface {
+	ApplyPolicy(ctx context.Context, data []byte) PolicyResult
+}
+
 // Server serves one host connection at a time (the guest daemon closes the previous one
 // when a new one arrives).
 type Server struct {
@@ -191,12 +200,14 @@ func (s *Server) ServeConn(ctx context.Context, conn net.Conn) error {
 		}
 	}()
 
-	var trimBusy, cacheBusy, daemonBusy, envBusy bool
+	var trimBusy, cacheBusy, daemonBusy, envBusy, policyBusy bool
 	var busyMu sync.Mutex
 	// daemonBuf collects the chunks of the daemon.json transfer in progress.
 	var daemonBuf []byte
 	// envBuf collects the chunks of the dockerd environment transfer in progress.
 	var envBuf []byte
+	// policyBuf collects the chunks of the policy document transfer in progress.
+	var policyBuf []byte
 	run := func(busy *bool, seq uint32, req Type, fn func() Msg) {
 		busyMu.Lock()
 		if *busy {
@@ -315,6 +326,27 @@ func (s *Server) ServeConn(ctx context.Context, conn net.Conn) error {
 			}
 			restart := v.Flags&DaemonRestart != 0
 			run(&envBusy, seq, TEnvCommit, func() Msg { return ec.ApplyDockerdEnv(ctx, data, restart) })
+		case PolicyChunk:
+			if v.Offset == 0 {
+				policyBuf = policyBuf[:0]
+			}
+			if int(v.Offset) != len(policyBuf) {
+				return fmt.Errorf("%w: policy chunk at %d, want %d", ErrMalformed, v.Offset, len(policyBuf))
+			}
+			policyBuf = append(policyBuf, v.Data...) // validate bounds the total
+		case PolicyCommit:
+			data := policyBuf
+			policyBuf = nil
+			pi, ok := s.Handler.(PolicyInstaller)
+			if s.Features&FeaturePolicy == 0 || !ok {
+				send(seq, ErrorReply{Code: ErrUnsupported, Request: TPolicyCommit})
+				continue
+			}
+			if len(data) != int(v.Size) || sha256.Sum256(data) != v.SHA256 {
+				send(seq, PolicyResult{Code: PolicyBadTransfer, Message: fmt.Sprintf("received %d bytes, the commit says %d or another hash", len(data), v.Size)})
+				continue
+			}
+			run(&policyBusy, seq, TPolicyCommit, func() Msg { return pi.ApplyPolicy(ctx, data) })
 		default: // a second Hello
 			return fmt.Errorf("%w: unexpected %v", ErrMalformed, m.Type())
 		}

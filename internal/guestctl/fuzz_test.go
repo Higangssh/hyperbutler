@@ -44,6 +44,9 @@ func fuzzSeedFrames() [][]byte {
 		EnvCommit{Size: 26, Flags: DaemonRestart, SHA256: sha256.Sum256([]byte(`{"httpProxy":"http://p:1"}`))},
 		EnvCommit{},
 		EnvResult{Code: DaemonRolledBack, Flags: DaemonChanged | DaemonRestarted, Duration: time.Second, Message: "dockerd exited"},
+		PolicyChunk{Offset: 0, Data: []byte("hyperbutler-guest-policy-v1\n{}")},
+		PolicyCommit{Size: 31, SHA256: sha256.Sum256([]byte("hyperbutler-guest-policy-v1\n{}"))},
+		PolicyResult{Code: PolicyMismatch, Message: "hash"},
 		ErrorReply{Code: ErrUnsupported, Request: TEnvCommit},
 	)
 	var out [][]byte
@@ -266,14 +269,14 @@ func (fuzzAddr) String() string  { return "fuzz" }
 // recHandler records Handler calls. Its results come from fuzz input and may be invalid,
 // which the server must refuse to send.
 type recHandler struct {
-	mu                          sync.Mutex
-	budgets, lost, trims, cache int
-	daemons, envs               int
-	daemonData, envData         [][]byte
-	status                      Status
-	trim                        TrimResult
-	cacheRes                    CacheResult
-	daemonRes                   DaemonResult
+	mu                           sync.Mutex
+	budgets, lost, trims, cache  int
+	daemons, envs, policies      int
+	daemonData, envData, polData [][]byte
+	status                       Status
+	trim                         TrimResult
+	cacheRes                     CacheResult
+	daemonRes                    DaemonResult
 }
 
 func (h *recHandler) ApplyDockerdEnv(_ context.Context, data []byte, _ bool) EnvResult {
@@ -282,6 +285,14 @@ func (h *recHandler) ApplyDockerdEnv(_ context.Context, data []byte, _ bool) Env
 	h.envs++
 	h.envData = append(h.envData, data)
 	return EnvResult(h.daemonRes)
+}
+
+func (h *recHandler) ApplyPolicy(_ context.Context, data []byte) PolicyResult {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.policies++
+	h.polData = append(h.polData, data)
+	return PolicyResult{Code: PolicyCode(h.daemonRes.Code)}
 }
 
 func (h *recHandler) ApplyDaemonConfig(_ context.Context, data []byte, _ bool) DaemonResult {
@@ -333,6 +344,11 @@ func FuzzServeConn(f *testing.F) {
 	env := []byte(`{"httpProxy":"http://p:1"}`)
 	envChunk, _ := Encode(18, EnvChunk{Data: env})
 	envCommit, _ := Encode(19, EnvCommit{Size: uint32(len(env)), Flags: DaemonRestart, SHA256: sha256.Sum256(env)})
+	doc := []byte("hyperbutler-guest-policy-v1\n{\"blockImageLoad\":true}")
+	polChunk, _ := Encode(20, PolicyChunk{Data: doc})
+	polCommit, _ := Encode(21, PolicyCommit{Size: uint32(len(doc)), SHA256: sha256.Sum256(doc)})
+	f.Add(append(append(append(append(bytes.Clone(hello), polChunk...), polCommit...), chunk...), commit...), byte(FeatureDaemonConfig|FeaturePolicy), byte(0))
+	f.Add(append(append(bytes.Clone(hello), polChunk...), polCommit...), byte(FeatureDaemonConfig), byte(0))
 	// The two transfers interleaved.
 	f.Add(append(append(append(append(bytes.Clone(hello), envChunk...), chunk...), envCommit...), commit...), byte(FeatureDaemonConfig|FeatureDockerdEnv), byte(0))
 	f.Add(append(append(bytes.Clone(hello), envChunk...), envCommit...), byte(FeatureDaemonConfig), byte(0))
@@ -381,8 +397,8 @@ func FuzzServeConn(f *testing.F) {
 		elapsed := time.Since(start)
 
 		h.mu.Lock()
-		lost, budgets, trims, caches, daemons, envs := h.lost, h.budgets, h.trims, h.cache, h.daemons, h.envs
-		daemonData, envData := h.daemonData, h.envData
+		lost, budgets, trims, caches, daemons, envs, policies := h.lost, h.budgets, h.trims, h.cache, h.daemons, h.envs, h.policies
+		daemonData, envData, polData := h.daemonData, h.envData, h.polData
 		h.mu.Unlock()
 		if lost != 1 {
 			t.Fatalf("ConnLost called %d times", lost)
@@ -394,7 +410,7 @@ func FuzzServeConn(f *testing.F) {
 		reqSeqs := map[uint32]map[Type]bool{}
 		// commits are the hashes of the daemon.json commits; every file the handler got
 		// must match one of them.
-		commits, envCommits := map[[32]byte]bool{}, map[[32]byte]bool{}
+		commits, envCommits, polCommits := map[[32]byte]bool{}, map[[32]byte]bool{}, map[[32]byte]bool{}
 		helloOK := false
 		var helloSeq uint32
 		nReq := 0
@@ -425,6 +441,9 @@ func FuzzServeConn(f *testing.F) {
 			if c, ok := m.(EnvCommit); ok {
 				envCommits[c.SHA256] = true
 			}
+			if c, ok := m.(PolicyCommit); ok {
+				polCommits[c.SHA256] = true
+			}
 			if m.Type() != TBudget {
 				if reqSeqs[seq] == nil {
 					reqSeqs[seq] = map[Type]bool{}
@@ -435,8 +454,16 @@ func FuzzServeConn(f *testing.F) {
 		if !helloOK && (budgets != 0 || trims != 0 || caches != 0) {
 			t.Fatalf("handler called without a valid hello: budgets %d trims %d caches %d", budgets, trims, caches)
 		}
-		if budgets+trims+caches+daemons+envs > nReq {
-			t.Fatalf("%d handler calls for %d requests", budgets+trims+caches+daemons+envs, nReq)
+		if budgets+trims+caches+daemons+envs+policies > nReq {
+			t.Fatalf("%d handler calls for %d requests", budgets+trims+caches+daemons+envs+policies, nReq)
+		}
+		if policies > 0 && features&byte(FeaturePolicy) == 0 {
+			t.Fatal("policy applied without FeaturePolicy")
+		}
+		for _, d := range polData {
+			if len(d) > MaxPolicyDoc || !polCommits[sha256.Sum256(d)] {
+				t.Fatalf("handler got %d policy bytes that match no commit", len(d))
+			}
 		}
 		if envs > 0 && features&byte(FeatureDockerdEnv) == 0 {
 			t.Fatal("dockerd environment applied without FeatureDockerdEnv")
@@ -491,7 +518,7 @@ func FuzzServeConn(f *testing.F) {
 				if !ok {
 					t.Fatalf("%v with seq %d answers no request", m.Type(), seq)
 				}
-				req := map[Type]Type{RTrim: TTrim, RCache: TCacheTrim, RPong: TPing, RDaemon: TDaemonCommit, REnv: TEnvCommit, RShutdown: TShutdown}[m.Type()]
+				req := map[Type]Type{RTrim: TTrim, RCache: TCacheTrim, RPong: TPing, RDaemon: TDaemonCommit, REnv: TEnvCommit, RPolicy: TPolicyCommit, RShutdown: TShutdown}[m.Type()]
 				if e, isErr := m.(ErrorReply); isErr {
 					req = e.Request
 				}
