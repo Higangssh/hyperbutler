@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/Higangssh/hyperbutler/internal/dockerenv"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 )
 
 // maxPerStore bounds the certificates enumerated in one store, so a store with an
@@ -24,6 +25,10 @@ type store struct {
 	loc  uint32
 	name string
 	what string // for messages
+	// registry opens only the store's registry part (CERT_STORE_PROV_SYSTEM_REGISTRY)
+	// instead of the logical store with its physical stores (LocalMachine\Root without
+	// AuthRoot, Windows' on-demand cache of public roots).
+	registry bool
 }
 
 // The trusted roots. CurrentUser\Root is the logical store the user's own programs
@@ -32,16 +37,52 @@ type store struct {
 // are dropped by the CertSet. Intermediate stores (CA) are not read: a certificate there
 // is a cache entry, not a trust decision.
 var rootStores = []store{
-	{windows.CERT_SYSTEM_STORE_CURRENT_USER, "Root", `CurrentUser\Root`},
-	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, "Root", `LocalMachine\Root`},
-	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE_GROUP_POLICY, "Root", `LocalMachine Group Policy\Root`},
-	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE, "Root", `LocalMachine Enterprise\Root`},
+	{windows.CERT_SYSTEM_STORE_CURRENT_USER, "Root", `CurrentUser\Root`, false},
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, "Root", `LocalMachine\Root`, false},
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE_GROUP_POLICY, "Root", `LocalMachine Group Policy\Root`, false},
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE, "Root", `LocalMachine Enterprise\Root`, false},
 }
 
 // The "Untrusted Certificates" stores: a certificate there is never imported.
 var disallowedStores = []store{
-	{windows.CERT_SYSTEM_STORE_CURRENT_USER, "Disallowed", `CurrentUser\Disallowed`},
-	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, "Disallowed", `LocalMachine\Disallowed`},
+	{windows.CERT_SYSTEM_STORE_CURRENT_USER, "Disallowed", `CurrentUser\Disallowed`, false},
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, "Disallowed", `LocalMachine\Disallowed`, false},
+}
+
+// The stores a guest policy document's roots come from (ADR 0013, phase 2): the ones IT
+// controls, as registry stores. AuthRoot is left out: any process on the machine fills
+// it by validating a chain, so it would change the document on its own, and the guest's
+// stock bundle has the public roots anyway. CurrentUser is the user's, not IT's.
+var policyRootStores = []store{
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, "Root", `LocalMachine\Root (registry)`, true},
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE_GROUP_POLICY, "Root", `LocalMachine Group Policy\Root`, true},
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE, "Root", `LocalMachine Enterprise\Root`, true},
+}
+
+var policyDisallowedStores = []store{
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, "Disallowed", `LocalMachine\Disallowed (registry)`, true},
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE_GROUP_POLICY, "Disallowed", `LocalMachine Group Policy\Disallowed`, true},
+	{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE, "Disallowed", `LocalMachine Enterprise\Disallowed`, true},
+}
+
+// PolicyRoots reads the certificates a guest policy document's roots are made from
+// (policy.Roots), read-only and as they are: policy.GuestDoc sorts them, removes the
+// disallowed ones and leaves out the oversized ones (enumStore passes those truncated
+// to one byte over dockerenv.MaxCertDER, which is policy.MaxRootDER). Any error fails:
+// a document built from a partial read would hash differently on the other side.
+func PolicyRoots() (policy.Roots, error) {
+	var r policy.Roots
+	for _, s := range policyRootStores {
+		if err := enum(s, func(der []byte) { r.Trusted = append(r.Trusted, der) }); err != nil {
+			return policy.Roots{}, err
+		}
+	}
+	for _, s := range policyDisallowedStores {
+		if err := enum(s, func(der []byte) { r.Disallowed = append(r.Disallowed, der) }); err != nil {
+			return policy.Roots{}, err
+		}
+	}
+	return r, nil
 }
 
 // LoadDisallowed records the certificates of the "Untrusted Certificates" stores in
@@ -92,7 +133,11 @@ func enum(s store, fn func(der []byte)) error {
 	if err != nil {
 		return err
 	}
-	h, err := windows.CertOpenStore(windows.CERT_STORE_PROV_SYSTEM, 0, 0,
+	prov := uintptr(windows.CERT_STORE_PROV_SYSTEM)
+	if s.registry {
+		prov = windows.CERT_STORE_PROV_SYSTEM_REGISTRY
+	}
+	h, err := windows.CertOpenStore(prov, 0, 0,
 		s.loc|windows.CERT_STORE_READONLY_FLAG|windows.CERT_STORE_OPEN_EXISTING_FLAG, uintptr(unsafe.Pointer(name)))
 	if err != nil {
 		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {

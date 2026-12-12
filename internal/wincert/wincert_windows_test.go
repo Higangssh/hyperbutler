@@ -143,13 +143,49 @@ func TestEnumStoreOversized(t *testing.T) {
 // (CERT_STORE_OPEN_EXISTING_FLAG: it is not created either); one that cannot be opened
 // is an error that names it.
 func TestEnumStoreErrors(t *testing.T) {
-	s := store{windows.CERT_SYSTEM_STORE_CURRENT_USER, "hyperbutler-test-no-such-store", "missing"}
+	s := store{windows.CERT_SYSTEM_STORE_CURRENT_USER, "hyperbutler-test-no-such-store", "missing", false}
 	if err := enum(s, func([]byte) { t.Error("called") }); err != nil {
 		t.Fatal(err)
 	}
 	// An empty store name: CertOpenStore says the parameter is incorrect.
-	bad := store{windows.CERT_SYSTEM_STORE_CURRENT_USER, "", `CurrentUser\(empty)`}
+	bad := store{windows.CERT_SYSTEM_STORE_CURRENT_USER, "", `CurrentUser\(empty)`, false}
 	if err := enum(bad, func([]byte) {}); err == nil || !strings.Contains(err.Error(), `open the CurrentUser\(empty) certificate store`) {
 		t.Fatalf("bad store name: %v", err)
+	}
+}
+
+// PolicyRoots reads the registry part of LocalMachine\Root only: every certificate it
+// returns from there is in the logical store, and none is from AuthRoot (the cache any
+// process fills), so the document's roots do not change on their own.
+func TestPolicyRootsLeavesOutAuthRoot(t *testing.T) {
+	r, err := PolicyRoots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logical := map[[32]byte]bool{}
+	if err := enum(rootStores[1], func(der []byte) { logical[sha256Sum(der)] = true }); err != nil {
+		t.Fatal(err)
+	}
+	auth := map[[32]byte]bool{}
+	if err := enum(store{windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, "AuthRoot", `LocalMachine\AuthRoot`, true}, func(der []byte) { auth[sha256Sum(der)] = true }); err != nil {
+		t.Fatal(err)
+	}
+	var reg [][]byte
+	if err := enum(policyRootStores[0], func(der []byte) { reg = append(reg, der) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, der := range reg {
+		h := sha256Sum(der)
+		if !logical[h] {
+			t.Errorf("a registry Root certificate is not in the logical store")
+		}
+		if auth[h] {
+			t.Errorf("an AuthRoot certificate is in the registry Root store")
+		}
+	}
+	t.Logf("logical LocalMachine Root %d, AuthRoot %d, registry Root %d, policy roots %d (disallowed %d)",
+		len(logical), len(auth), len(reg), len(r.Trusted), len(r.Disallowed))
+	if len(auth) > 0 && len(reg) >= len(logical) {
+		t.Errorf("the registry Root store is as large as the logical one: AuthRoot was read")
 	}
 }
