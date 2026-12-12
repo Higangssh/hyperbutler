@@ -176,6 +176,7 @@ type daemon struct {
 	guard    *fsguard.Guard
 	box      *mailbox // budget and lost events for the guard loop
 	dcfg     *dockerdConfig
+	pol      *guestPolicy // the guest policy document (ADR 0013, phase 2), with dcfg
 
 	mu         sync.Mutex
 	snap       fsguard.Result
@@ -252,6 +253,18 @@ func newDaemon(o options) (*daemon, error) {
 		// waiting for a restart nobody asks for.
 		_ = os.Remove(d.dcfg.hold)
 		d.features |= guestctl.FeatureDaemonConfig
+		// With a policy hash on the command line, daemon.ready also waits for the
+		// policy document, and the init waits for daemon.ready without a timeout.
+		cmd, cmdErr := readCmdline(o.cmdline)
+		var gate *readyGate
+		d.pol = newGuestPolicy(cmd, cmdErr, filepath.Join(dir, "policy"), func() {
+			if gate != nil {
+				gate.policyInstalled()
+			}
+		})
+		gate = newReadyGate(d.dcfg.ready, cmdlineHas(cmd, "hyperbutler.daemoncfg=1"), d.pol.enforced && !d.pol.done)
+		d.dcfg.gate = gate
+		d.features |= guestctl.FeaturePolicy
 		if o.dockerdEnv != "" {
 			d.dcfg.denv = &dockerdEnv{env: o.dockerdEnv, bundle: o.caBundle, stock: o.caStock}
 			d.features |= guestctl.FeatureDockerdEnv
@@ -555,6 +568,11 @@ func (h *connHandler) Shutdown() error {
 // ApplyDaemonConfig installs the host's daemon.json and, if asked, restarts dockerd.
 func (h *connHandler) ApplyDaemonConfig(ctx context.Context, data []byte, restart bool) guestctl.DaemonResult {
 	return h.d.dcfg.apply(ctx, data, restart)
+}
+
+// ApplyPolicy installs the guest policy document if it has the command line's hash.
+func (h *connHandler) ApplyPolicy(_ context.Context, data []byte) guestctl.PolicyResult {
+	return h.d.pol.apply(data)
 }
 
 func absPath(p string) bool { return p != "" && p[0] == '/' }

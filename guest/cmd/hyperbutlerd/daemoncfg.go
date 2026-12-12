@@ -55,6 +55,10 @@ type dockerdConfig struct {
 	// denv, if set, are the files of dockerd's environment (applyEnv).
 	denv *dockerdEnv
 
+	// gate, if set, writes the ready file once the policy document is installed too
+	// (ADR 0013, phase 2); markReady then only reports that daemon.json has settled.
+	gate *readyGate
+
 	// mu serializes daemon.json and environment changes: one dockerd restart at a time.
 	mu        sync.Mutex
 	readyDone bool
@@ -120,6 +124,12 @@ func (d *dockerdConfig) apply(ctx context.Context, data []byte, restart bool) (r
 	}
 	defer func() { _ = os.Remove(d.hold) }()
 	d.markReady()
+	if boot && d.gate != nil && !d.gate.open() {
+		// dockerd waits for the policy document; there is no start to watch yet. Its
+		// first start with this file goes unwatched (the host sends the document
+		// first, so this is the rare order).
+		return res
+	}
 	if boot {
 		gen, err = d.waitUp(ctx, 0)
 	} else {
@@ -201,6 +211,10 @@ func (d *dockerdConfig) put(data []byte) error {
 }
 
 func (d *dockerdConfig) markReady() {
+	if d.gate != nil {
+		d.gate.daemonSettled()
+		return
+	}
 	if d.readyDone {
 		return
 	}

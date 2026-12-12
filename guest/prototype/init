@@ -83,6 +83,7 @@ SYSRA=
 SHARE=
 DAEMONCFG=
 HOSTGW=
+POLICY=
 for arg in $(cat /proc/cmdline); do
 	case "$arg" in
 	hyperbutler.ip=*) ADDR=${arg#hyperbutler.ip=} ;;
@@ -106,6 +107,9 @@ for arg in $(cat /proc/cmdline); do
 	hyperbutler.share=*) SHARE=${arg#hyperbutler.share=} ;;
 	hyperbutler.daemoncfg=1) DAEMONCFG=1 ;;
 	hyperbutler.hostgw=*) HOSTGW=${arg#hyperbutler.hostgw=} ;;
+	# The managed policy's hash (ADR 0013, phase 2). Any value, even a malformed one,
+	# means dockerd waits for hyperbutlerd to install a matching document.
+	hyperbutler.policy | hyperbutler.policy=*) POLICY=1 ;;
 	esac
 done
 # Transparent huge pages only where a program asks (madvise), not for every anonymous
@@ -278,11 +282,21 @@ if [ -d /sys/bus/vmbus ]; then
 		i=$((i + 1))
 	done
 	t hyperbutlerd-ready
+	# hyperbutler.policy: hyperbutlerd writes daemon.ready only once the policy document
+	# with the command line's hash is installed (and daemon.json has settled). There is
+	# no timeout: a host that never sends the document never gets a dockerd, which is
+	# the point (an unenforced dockerd would be a way around the policy).
+	if [ -n "$POLICY" ]; then
+		t policy-wait
+		while [ ! -e "$RUNDIR/daemon.ready" ]; do
+			sleep 0.05
+		done
+		t policy-ready
 	# hyperbutler.daemoncfg=1: the host sends a daemon.json (or says there is none) right
 	# after it connects; start dockerd with it, not without. Bounded (30 s): a host that
 	# never sends one gets dockerd's defaults, and a file that arrives later is applied
 	# with a dockerd restart.
-	if [ -n "$DAEMONCFG" ]; then
+	elif [ -n "$DAEMONCFG" ]; then
 		i=0
 		while [ ! -e "$RUNDIR/daemon.ready" ] && [ $i -lt 1500 ]; do
 			sleep 0.02
@@ -294,6 +308,12 @@ if [ -d /sys/bus/vmbus ]; then
 			t daemon-config-timeout
 		fi
 	fi
+fi
+# Without the control channel (the QEMU harness) nothing can install a policy
+# document: a policy hash then means no dockerd at all.
+if [ -n "$POLICY" ] && [ ! -d /sys/bus/vmbus ]; then
+	t policy-no-control-channel
+	while :; do sleep 3600; done
 fi
 # From here on a missing dockerd.gen means dockerd is being started, not that it has yet
 # to be: what hyperbutlerd installs now may come too late for this dockerd, so it
