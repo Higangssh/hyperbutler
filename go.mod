@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/containers/gvisor-tap-vsock v0.9.1
 	github.com/jchv/go-webview2 v0.0.0-20260205173254-56598839c808
-	github.com/miekg/dns v1.1.73
+	github.com/miekg/dns v1.1.74
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	go.uber.org/goleak v1.3.0
 	golang.org/x/net v0.63.0
