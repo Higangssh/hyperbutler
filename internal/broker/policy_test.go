@@ -40,11 +40,19 @@ func docHash(t *testing.T, f *fakePolicy) policy.Hash {
 	return policy.HashOf(b)
 }
 
-func TestVersionAdvertisesPolicy(t *testing.T) {
-	s, _ := newTestServer(t, Config{})
-	r := call1(t, s, &localPeer{sid: sidA}, proto.Request{Op: proto.OpVersion})
-	if r.Capabilities&proto.CapPolicy1 == 0 {
+// CapPolicy1 comes in a capabilities reply, only from a broker that reads the policy;
+// the version reply stays as protocol 1 had it (an older client refuses unknown tags).
+func TestCapabilitiesAdvertisePolicy(t *testing.T) {
+	s, _ := newTestServer(t, Config{Policy: &fakePolicy{pol: &policy.Policy{}}})
+	if r := call1(t, s, &localPeer{sid: sidA}, proto.Request{Op: proto.OpCapabilities}); r.Capabilities&proto.CapPolicy1 == 0 {
+		t.Fatalf("capabilities reply %+v", r)
+	}
+	if r := call1(t, s, &localPeer{sid: sidA}, proto.Request{Op: proto.OpVersion}); r.Capabilities != 0 {
 		t.Fatalf("version reply %+v", r)
+	}
+	s, _ = newTestServer(t, Config{})
+	if r := call1(t, s, &localPeer{sid: sidA}, proto.Request{Op: proto.OpCapabilities}); r.Capabilities != 0 {
+		t.Fatalf("no policy source: capabilities reply %+v", r)
 	}
 }
 

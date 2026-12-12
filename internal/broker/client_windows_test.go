@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/Higangssh/hyperbutler/internal/broker/proto"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 )
 
 // TestClientEndToEnd drives a broker on a real pipe (fake backend) through the client,
@@ -95,5 +96,29 @@ func TestTrustedPipeOwner(t *testing.T) {
 		if got := trustedPipeOwner(owner, self); got != want {
 			t.Errorf("%s: %v, want %v", owner, got, want)
 		}
+	}
+}
+
+// Dial learns the broker's capabilities on the shared endpoint's connection: none from
+// a broker that reads no policy, CapPolicy1 from one that does.
+func TestClientCapabilities(t *testing.T) {
+	for _, withPolicy := range []bool{false, true} {
+		e, s, _ := serveEndpoints(t)
+		if withPolicy {
+			s.cfg.Policy = &fakePolicy{pol: &policy.Policy{}}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		c, err := Dial(ctx, e.Name())
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Capabilities()&proto.CapPolicy1 != 0; got != withPolicy {
+			t.Errorf("policy %v: capabilities %#x", withPolicy, c.Capabilities())
+		}
+		if v, _, err := c.Version(); err != nil || v != proto.Version {
+			t.Fatalf("version %d, %v", v, err)
+		}
+		_ = c.Close()
 	}
 }

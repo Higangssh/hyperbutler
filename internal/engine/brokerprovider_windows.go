@@ -47,24 +47,11 @@ type brokerProvider struct {
 	shared *SessionBroker
 }
 
-// capClient is a connected broker client with the capabilities its version reply
-// advertised.
-type capClient struct {
-	brokerClient
-	caps uint32
-}
-
-// capsOf returns the capabilities of the broker c is connected to (0 when unknown).
-func capsOf(c brokerClient) uint32 {
-	if cc, ok := c.(*capClient); ok {
-		return cc.caps
-	}
-	return 0
-}
-
 // brokerClient is what the provider needs of broker.Client (a fake in tests).
 type brokerClient interface {
-	VersionInfo() (proto.Reply, error)
+	Version() (uint8, string, error)
+	// Capabilities are the broker's Cap* bits (proto.OpCapabilities).
+	Capabilities() uint32
 	SetDataLocation(h windows.Handle) error
 	Start(req proto.Request) (proto.Reply, error)
 	StatusSlot(slot uint8) (proto.Reply, error)
@@ -132,7 +119,7 @@ func brokerError(err error) error {
 	case broker.IsCode(err, proto.CodePolicyInvalid):
 		return codeErr(CodePolicyInvalid, err)
 	case broker.IsCode(err, proto.CodePolicyChanged):
-		return codeErr(CodePolicyChanged, err)
+		return codeErr(CodePolicyChanged, fmt.Errorf("%w; start hyperbutler again to use the current policy (if this repeats, hyperbutler and the broker service are from different releases)", err))
 	case broker.IsCode(err, proto.CodePolicyTooLarge), broker.IsCode(err, proto.CodePolicyUnsupported):
 		return codeErr(CodePolicyUnenforceable, err)
 	case errors.As(err, &re):
@@ -179,61 +166,52 @@ func (p *brokerProvider) Boot(ctx context.Context, bs BootSpec) (_ Lease, _ Runt
 		// The guest serves nothing without it (ADR 0004 rule 6).
 		return nil, RuntimeInfo{}, errors.New("engine: the broker gave no VM secret")
 	}
+	if r.PolicyHash != info.PolicyHash {
+		// The broker booted with another document than the one this engine would send:
+		// the guest would never start dockerd. A broker bug, or a forged reply.
+		return nil, RuntimeInfo{}, codeErr(CodePolicyChanged, errors.New("engine: the broker's VM has another policy hash than the one it was asked to boot with"))
+	}
 	poll := p.poll
 	if poll <= 0 {
 		poll = brokerPoll
 	}
 	l := &brokerLease{c: c, slot: bs.Slot, log: p.log, gone: make(chan struct{}), soon: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{})}
 	go l.watch(poll)
-	if r.PolicyHash != info.PolicyHash {
-		// The broker booted with another document than the one this engine would send:
-		// the guest would never start dockerd. A broker bug, or a forged reply.
-		return nil, RuntimeInfo{}, codeErr(CodePolicyChanged, errors.New("engine: the broker's VM has another policy hash than the one it was asked to boot with"))
-	}
 	info.RuntimeID, info.Secret = guid.FromArray(r.VMID), r.Secret
 	return l, info, nil
 }
 
 // startWithPolicy starts the VM with the machine's guest policy document (ADR 0013,
 // phase 2) when the broker enforces one: the request carries this engine's hash, which
-// the broker compares with its own before it boots anything. When the two reads
-// straddled a policy change, the policy is read again and the start tried once more.
-// A broker without CapPolicy1 gets a plain start; info.PolicyAdvisory then says the
-// machine's policy applies in this engine only.
+// the broker compares with its own before it boots anything. When the policy changed
+// since the engine read it, the start fails (CodePolicyChanged) rather than boot a VM
+// whose policy differs from the snapshot the engine's own checks use; starting again
+// reads the new one (REQ-POL-005). A broker without CapPolicy1 gets a plain start;
+// info.PolicyAdvisory then says the machine's policy applies in this engine only.
 func (p *brokerProvider) startWithPolicy(c brokerClient, req proto.Request, bs BootSpec, info *RuntimeInfo) (proto.Reply, error) {
 	if bs.Slot != 0 || bs.Policy == nil {
 		return c.Start(req)
 	}
-	doc, err := bs.Policy(false)
+	doc, err := bs.Policy()
 	if err != nil {
 		return proto.Reply{}, err
 	}
-	if capsOf(c)&proto.CapPolicy1 == 0 {
+	if c.Capabilities()&proto.CapPolicy1 == 0 {
 		if doc != nil {
 			info.PolicyAdvisory = true
 			p.log.Warn("the HCS access broker predates enforced policy: the machine's policy applies in hyperbutler only, as advice; an administrator can update the broker")
 		}
 		return c.Start(req)
 	}
-	for try := 0; ; try++ {
-		req.Features |= proto.FeaturePolicy
-		req.PolicyHash = policy.Hash{}
-		if doc != nil {
-			req.PolicyHash = policy.HashOf(doc)
-		}
-		r, err := c.Start(req)
-		if try == 0 && broker.IsCode(err, proto.CodePolicyChanged) {
-			p.log.Info("the managed policy changed during the start; reading it again")
-			if doc, err = bs.Policy(true); err != nil {
-				return proto.Reply{}, err
-			}
-			continue
-		}
-		if err == nil {
-			info.PolicyDoc, info.PolicyHash = doc, req.PolicyHash
-		}
-		return r, err
+	req.Features |= proto.FeaturePolicy
+	if doc != nil {
+		req.PolicyHash = policy.HashOf(doc)
 	}
+	r, err := c.Start(req)
+	if err == nil {
+		info.PolicyDoc, info.PolicyHash = doc, req.PolicyHash
+	}
+	return r, err
 }
 
 // connect dials the broker, checks its protocol and gives it the data location.
@@ -249,8 +227,7 @@ func (p *brokerProvider) connect(ctx context.Context) (_ brokerClient, err error
 			_ = c.Close()
 		}
 	}()
-	vr, err := c.VersionInfo()
-	pv, bv := vr.ProtoVersion, vr.BrokerVersion
+	pv, bv, err := c.Version()
 	if err != nil {
 		return nil, brokerError(fmt.Errorf("engine: the HCS access broker on %s does not tell its version: %w", p.pipe, err))
 	}
@@ -273,7 +250,7 @@ func (p *brokerProvider) connect(ctx context.Context) (_ brokerClient, err error
 		}
 		return nil, brokerError(fmt.Errorf("engine: the broker refused the data directory %s: %w", p.dataDir, err))
 	}
-	return &capClient{brokerClient: c, caps: vr.Capabilities}, nil
+	return c, nil
 }
 
 // openDirHandle opens dir as a directory handle to pass to the broker.

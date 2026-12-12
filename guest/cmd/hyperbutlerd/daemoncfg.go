@@ -126,8 +126,9 @@ func (d *dockerdConfig) apply(ctx context.Context, data []byte, restart bool) (r
 	d.markReady()
 	if boot && d.gate != nil && !d.gate.open() {
 		// dockerd waits for the policy document; there is no start to watch yet. Its
-		// first start with this file goes unwatched (the host sends the document
-		// first, so this is the rare order).
+		// first start with this file goes unwatched: a file that passes --validate but
+		// stops dockerd then powers the VM off instead of being rolled back. The engine
+		// sends the document first, so only another client meets this order (ADR 0013).
 		return res
 	}
 	if boot {

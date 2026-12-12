@@ -466,6 +466,8 @@ func (s *Server) handleShared(sid string, req proto.Request) proto.Reply {
 	switch req.Op {
 	case proto.OpVersion:
 		return s.versionReply()
+	case proto.OpCapabilities:
+		return s.capabilitiesReply()
 	case proto.OpOpenEndpoint:
 		s.mu.Lock()
 		open, closed := s.opener, s.closed
@@ -597,6 +599,8 @@ func (s *Server) handle(ctx context.Context, id Identity, p Peer, own *lease, re
 	switch req.Op {
 	case proto.OpVersion:
 		return s.versionReply()
+	case proto.OpCapabilities:
+		return s.capabilitiesReply()
 	case proto.OpOpenEndpoint:
 		return errorReply(proto.CodeWrongEndpoint, "this is already your own endpoint")
 	}
@@ -865,8 +869,17 @@ func (s *Server) internal(what string, err error) proto.Reply {
 // versionReply advertises the protocol version, the broker's version and its
 // capabilities.
 func (s *Server) versionReply() proto.Reply {
-	return proto.Reply{Type: okType(proto.OpVersion), ProtoVersion: proto.Version, BrokerVersion: s.cfg.Version,
-		Capabilities: proto.CapPolicy1}
+	return proto.Reply{Type: okType(proto.OpVersion), ProtoVersion: proto.Version, BrokerVersion: s.cfg.Version}
+}
+
+// capabilitiesReply advertises what the broker enforces: CapPolicy1 only when it reads
+// the machine's policy at all.
+func (s *Server) capabilitiesReply() proto.Reply {
+	r := proto.Reply{Type: okType(proto.OpCapabilities)}
+	if s.cfg.Policy != nil {
+		r.Capabilities |= proto.CapPolicy1
+	}
+	return r
 }
 
 // startPolicy applies the machine's policy to a start (ADR 0013, phase 2). For the

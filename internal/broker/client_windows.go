@@ -38,6 +38,8 @@ type Client struct {
 	owed  proto.Op
 	owing bool
 	dead  error
+	// caps are the broker's Cap* bits, asked for on the shared endpoint by Dial.
+	caps uint32
 	// awake is the host's awake time: awakeTime, or a fake in tests.
 	awake func() time.Duration
 }
@@ -135,7 +137,7 @@ func Dial(ctx context.Context, shared string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, brokerSID, err := openEndpoint(ctx, shared)
+	r, caps, brokerSID, err := openEndpoint(ctx, shared)
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +153,7 @@ func Dial(ctx context.Context, shared string) (*Client, error) {
 		_ = c.Close()
 		return nil, fmt.Errorf("broker: %s belongs to %s, the shared endpoint to %s (%w)", r.PipeName, owner, brokerSID, ErrUntrustedPipe)
 	}
+	c.caps = caps
 	return c, nil
 }
 
@@ -159,32 +162,42 @@ func Dial(ctx context.Context, shared string) (*Client, error) {
 // cap, or silent for too long) is tried again until ctx ends; any other error is final.
 // The broker can drop an instance before the owner check reads it, which then fails
 // with ERROR_PIPE_NOT_CONNECTED: that is a dropped connection too.
-func openEndpoint(ctx context.Context, shared string) (proto.Reply, string, error) {
+//
+// On the same connection it then asks for the broker's capabilities. A broker from
+// before OpCapabilities refuses the verb and ends the connection, which is closed here
+// anyway: its capabilities are 0.
+func openEndpoint(ctx context.Context, shared string) (proto.Reply, uint32, string, error) {
 	for wait := 50 * time.Millisecond; ; wait = min(2*wait, time.Second) {
 		sc, owner, err := dialPipe(ctx, shared)
 		if err != nil {
 			if !errors.Is(err, windows.ERROR_PIPE_NOT_CONNECTED) {
-				return proto.Reply{}, "", err
+				return proto.Reply{}, 0, "", err
 			}
 			select {
 			case <-ctx.Done():
-				return proto.Reply{}, "", fmt.Errorf("%w (gave up: %w)", err, ctx.Err())
+				return proto.Reply{}, 0, "", fmt.Errorf("%w (gave up: %w)", err, ctx.Err())
 			case <-time.After(wait):
 			}
 			continue
 		}
 		r, err := sc.Do(proto.Request{Op: proto.OpOpenEndpoint})
+		var caps uint32
+		if err == nil {
+			if cr, cerr := sc.Do(proto.Request{Op: proto.OpCapabilities}); cerr == nil {
+				caps = cr.Capabilities
+			}
+		}
 		_ = sc.Close()
 		if err == nil {
-			return r, owner, nil
+			return r, caps, owner, nil
 		}
 		var re *ReplyError
 		if errors.As(err, &re) && re.Code != proto.CodeBusy {
-			return proto.Reply{}, "", fmt.Errorf("broker: open this user's endpoint: %w", err)
+			return proto.Reply{}, 0, "", fmt.Errorf("broker: open this user's endpoint: %w", err)
 		}
 		select {
 		case <-ctx.Done():
-			return proto.Reply{}, "", fmt.Errorf("broker: open this user's endpoint: %w", err)
+			return proto.Reply{}, 0, "", fmt.Errorf("broker: open this user's endpoint: %w", err)
 		case <-time.After(wait):
 		}
 	}
@@ -375,10 +388,9 @@ func (c *Client) Version() (uint8, string, error) {
 	return r.ProtoVersion, r.BrokerVersion, err
 }
 
-// VersionInfo returns the broker's version reply, with its capabilities.
-func (c *Client) VersionInfo() (proto.Reply, error) {
-	return c.Do(proto.Request{Op: proto.OpVersion})
-}
+// Capabilities returns the broker's Cap* bits as Dial learned them (0 for a broker from
+// before OpCapabilities).
+func (c *Client) Capabilities() uint32 { return c.caps }
 
 // SetDataLocation hands the broker the directory handle h of this process (ADR 0004
 // rule 2). h must stay open until the call returns.

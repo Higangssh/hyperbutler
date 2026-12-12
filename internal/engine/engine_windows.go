@@ -86,7 +86,7 @@ type Config struct {
 	// GuestPolicy, if set, builds the machine's guest policy document (ADR 0013, phase
 	// 2; BootSpec.Policy). A broker that enforces policy boots the VM with its hash, and
 	// the document is sent on every control connection before daemon.json.
-	GuestPolicy func(reload bool) ([]byte, error)
+	GuestPolicy func() ([]byte, error)
 	// OnPolicy, if set, is told how the machine's policy applies to the booted VM:
 	// PolicyEnforced, PolicyAdvisory or "" (no policy).
 	OnPolicy func(mode string)
@@ -383,7 +383,7 @@ func Run(ctx context.Context, cfg Config) (err error) {
 		case cfg.Broker == "" && cfg.GuestPolicy != nil:
 			// Developer mode boots the VM itself: nothing outside this process holds
 			// the policy. Whether there is one to hold is the document's question.
-			if doc, err := cfg.GuestPolicy(false); err == nil && doc != nil {
+			if doc, err := cfg.GuestPolicy(); err == nil && doc != nil {
 				cfg.OnPolicy(PolicyAdvisory)
 			} else {
 				cfg.OnPolicy("")
@@ -450,13 +450,14 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	// policyErr is set when the guest cannot take the policy document the VM booted
 	// with: its dockerd never starts, so the run ends at once with the reason.
 	var policyErr atomic.Pointer[error]
+	var policyLogged atomic.Bool
 	if dc, doc := cfg.DaemonConfig, info.PolicyDoc; dc != nil || doc != nil {
 		sup.OnConnect = func(ctx context.Context, c *guestctl.Client) {
 			// The document first: dockerd starts only once it is installed (and
 			// daemon.json settled). The same bytes on every connection: the guest
 			// takes them again as a no-op, and nothing else would match its hash.
 			if doc != nil {
-				if err := sendPolicy(ctx, c, doc, log); err != nil {
+				if err := sendPolicy(ctx, c, doc, log, &policyLogged); err != nil {
 					policyErr.CompareAndSwap(nil, &err)
 					cancelRun()
 					return

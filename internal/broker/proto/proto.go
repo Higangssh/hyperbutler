@@ -74,9 +74,15 @@ const (
 	// name. It is the only verb besides OpVersion that the shared endpoint serves, and
 	// the only one a per-user endpoint refuses.
 	OpOpenEndpoint Op = 8
+	// OpCapabilities asks which Cap* bits the broker has (ADR 0013, phase 2). It is a
+	// verb of its own because the version reply must stay as protocol 1 had it: an
+	// older client refuses a reply with a tag it does not know. An older broker answers
+	// it with CodeBadRequest and ends the connection, so a client asks on the shared
+	// endpoint's connection, which it closes anyway; both endpoints serve it.
+	OpCapabilities Op = 9
 )
 
-func (o Op) valid() bool { return o >= OpVersion && o <= OpOpenEndpoint }
+func (o Op) valid() bool { return o >= OpVersion && o <= OpCapabilities }
 
 func (o Op) String() string {
 	switch o {
@@ -96,6 +102,8 @@ func (o Op) String() string {
 		return "pause"
 	case OpOpenEndpoint:
 		return "open-endpoint"
+	case OpCapabilities:
+		return "capabilities"
 	}
 	return fmt.Sprintf("op(%d)", uint8(o))
 }
@@ -145,12 +153,12 @@ const (
 	// FeaturePolicy says the client delivers guest policy documents of format 1 (ADR
 	// 0013, phase 2), and that the request's PolicyHash is the client's own hash of the
 	// machine's document (none: the client found no document). A client sets it only
-	// when the broker's version reply advertises CapPolicy1.
+	// when the broker's capabilities reply has CapPolicy1.
 	FeaturePolicy
 	allFeatures = FeatureNet | FeatureShare | FeatureDaemonConfig | FeatureBlankDisk | FeaturePolicy
 )
 
-// Capability bits of a version reply. A client ignores the bits it does not know, so a
+// Capability bits of a capabilities reply (OpCapabilities). A client ignores the bits it does not know, so a
 // newer broker can add some; it uses a feature only when its bit is set.
 const (
 	// CapPolicy1 means the broker builds and enforces guest policy documents of format
@@ -290,7 +298,7 @@ type Reply struct {
 	// OpOpenEndpoint: the caller's own endpoint.
 	PipeName string
 
-	// OpVersion: Cap* bits. Unknown bits are kept, not refused.
+	// OpCapabilities: Cap* bits. Unknown bits are kept, not refused.
 	Capabilities uint32
 
 	// OpStart, OpStatus, OpResize and OpPause: the hash of the guest policy document the
@@ -403,8 +411,10 @@ var schemas = map[uint8]*schema{
 	uint8(OpSetDataLocation): {tagHandle: reqU64},
 	uint8(OpPause):           {tagResume: optBool, tagSlot: optU8},
 	uint8(OpOpenEndpoint):    {},
+	uint8(OpCapabilities):    {},
 
-	ReplyFlag | uint8(OpVersion):         {tagProtoVersion: reqU8, tagBrokerVersion: reqVerStr, tagCapabilities: optU32},
+	ReplyFlag | uint8(OpVersion):         {tagProtoVersion: reqU8, tagBrokerVersion: reqVerStr},
+	ReplyFlag | uint8(OpCapabilities):    {tagCapabilities: optU32},
 	ReplyFlag | uint8(OpStart):           &statusSchema,
 	ReplyFlag | uint8(OpStop):            {},
 	ReplyFlag | uint8(OpStatus):          &statusSchema,

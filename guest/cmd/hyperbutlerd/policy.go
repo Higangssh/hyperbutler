@@ -86,7 +86,9 @@ func (p *guestPolicy) apply(data []byte) guestctl.PolicyResult {
 		return fail(guestctl.PolicyMalformed, "%v", err)
 	}
 	if err := writeFileAtomic(p.path, data); err != nil {
-		// Not installed: dockerd keeps waiting, and the host may send it again.
+		// Not installed, and dockerd keeps waiting. The engine treats every refusal as
+		// final and stops the VM: a tmpfs that cannot take 1 MiB will not do better on
+		// the next connection.
 		return fail(guestctl.PolicyMalformed, "install: %v", err)
 	}
 	p.done = true

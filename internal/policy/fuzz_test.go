@@ -118,3 +118,44 @@ func FuzzDecodeGuestDoc(f *testing.F) {
 		}
 	})
 }
+
+// FuzzHashFromCmdline: the guest reads the hash from /proc/cmdline. It accepts only one
+// well-formed, non-zero key whose hash prints back to the same hex; every other mention
+// of the key is an error (fail closed), never a quiet "no policy".
+func FuzzHashFromCmdline(f *testing.F) {
+	const hx = "00000000000000000000000000000000000000000000000000000000000000a1"
+	for _, s := range []string{
+		"console=hvc0 quiet",
+		"a " + CmdlineKey + "=" + hx + " b",
+		CmdlineKey + "=" + hx + "\n",
+		CmdlineKey + "=" + hx + " " + CmdlineKey + "=" + hx,
+		CmdlineKey,
+		CmdlineKey + "=",
+		CmdlineKey + "=" + strings.ToUpper(hx),
+		CmdlineKey + "x=" + hx,
+		"\t" + CmdlineKey + "=" + hx + "\t",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		h, ok, err := HashFromCmdline(in)
+		if ok && err != nil {
+			t.Fatalf("%q: both a hash and an error", in)
+		}
+		if ok {
+			if h.IsZero() {
+				t.Fatalf("%q: accepted a zero hash", in)
+			}
+			if !strings.Contains(in, CmdlineKey+"="+h.Hex()) {
+				t.Fatalf("%q: hash %s is not in the text", in, h.Hex())
+			}
+		}
+		if !ok && err == nil && strings.Contains(in, CmdlineKey) {
+			for _, a := range strings.Fields(in) {
+				if a == CmdlineKey || strings.HasPrefix(a, CmdlineKey+"=") {
+					t.Fatalf("%q: names the key but reads as no policy", in)
+				}
+			}
+		}
+	})
+}

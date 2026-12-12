@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("hyperbutler-guest-policy-v1\n{\"allow\":[\"a\\\"b\"]}")

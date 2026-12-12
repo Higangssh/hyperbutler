@@ -255,7 +255,7 @@ func TestMalformedClosesConnection(t *testing.T) {
 	}{
 		{"oversize length", append(append([]byte{}, status...), 0xff, 0xff, 1, 4), proto.CodeBadRequest},
 		{"length 0", append(append([]byte{}, status...), 0, 0), proto.CodeBadRequest},
-		{"unknown op", append(append([]byte{}, status...), 0, 2, 1, 9), proto.CodeBadRequest},
+		{"unknown op", append(append([]byte{}, status...), 0, 2, 1, 10), proto.CodeBadRequest},
 		{"version 2", append(append([]byte{}, status...), v2...), proto.CodeUnsupportedVersion},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -31,10 +31,10 @@ type BootSpec struct {
 	// Slot is 0 for the Docker VM and 1..proto.MaxSlot for a sandbox session (ADR 0009),
 	// which boots the sandbox image and offers sbxd's ports.
 	Slot uint8
-	// Policy builds the machine's guest policy document (ADR 0013, phase 2): nil bytes
-	// for none. reload reads the machine again rather than returning the snapshot. Only
-	// the broker provider uses it, for the Docker VM; nil means no policy.
-	Policy func(reload bool) ([]byte, error)
+	// Policy builds the machine's guest policy document (ADR 0013, phase 2) from the
+	// engine's policy snapshot: nil bytes for none. Only the broker provider uses it, for
+	// the Docker VM; a nil func means no policy.
+	Policy func() ([]byte, error)
 }
 
 // RuntimeInfo names a booted VM.

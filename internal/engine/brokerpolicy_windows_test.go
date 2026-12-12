@@ -22,10 +22,7 @@ func bootPolicy(t *testing.T, c *fakeBrokerClient, docs ...[]byte) (RuntimeInfo,
 	t.Cleanup(func() { dialBroker = saved })
 	p := &brokerProvider{pipe: `\\.\pipe\x`, dataDir: t.TempDir(), log: slog.New(slog.DiscardHandler), poll: 1 << 40}
 	reads := 0
-	bs := BootSpec{CPUs: 1, MemoryMB: 1024, Policy: func(reload bool) ([]byte, error) {
-		if (reads > 0) != reload {
-			t.Errorf("read %d with reload=%v", reads, reload)
-		}
+	bs := BootSpec{CPUs: 1, MemoryMB: 1024, Policy: func() ([]byte, error) {
 		d := docs[min(reads, len(docs)-1)]
 		reads++
 		return d, nil
@@ -74,25 +71,27 @@ func TestBrokerPolicyNone(t *testing.T) {
 	}
 }
 
-// The policy changed between the broker's read and the engine's: one more read, one
-// more start, with the new document.
-func TestBrokerPolicyChangedOnce(t *testing.T) {
+// The policy changed since the engine read it: the start fails with a clear code, and
+// nothing is retried with a policy the engine's own checks do not use.
+func TestBrokerPolicyChanged(t *testing.T) {
 	old := encodedDoc(t, &policy.GuestDoc{BlockImageLoad: true})
 	cur := encodedDoc(t, &policy.GuestDoc{Mirrors: &[]string{}})
 	c := &fakeBrokerClient{state: proto.StateRunning, caps: proto.CapPolicy1, brokerHashes: []policy.Hash{policy.HashOf(cur)}}
-	info, reads, err := bootPolicy(t, c, old, cur)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reads != 2 || len(c.starts) != 2 || !bytes.Equal(info.PolicyDoc, cur) {
-		t.Fatalf("reads %d, starts %d, doc %q", reads, len(c.starts), info.PolicyDoc)
-	}
-	// Still different after the second read: a clear error, no third start.
-	c = &fakeBrokerClient{state: proto.StateRunning, caps: proto.CapPolicy1, brokerHashes: []policy.Hash{{1}}}
-	_, _, err = bootPolicy(t, c, old, cur)
+	_, reads, err := bootPolicy(t, c, old)
 	var ce *CodedError
-	if !errors.As(err, &ce) || ce.Code != CodePolicyChanged || len(c.starts) != 2 {
-		t.Fatalf("err %v, starts %d", err, len(c.starts))
+	if !errors.As(err, &ce) || ce.Code != CodePolicyChanged || len(c.starts) != 1 || reads != 1 {
+		t.Fatalf("err %v, starts %d, reads %d", err, len(c.starts), reads)
+	}
+}
+
+// A reply whose hash is not the one asked for ends the boot before a lease exists.
+func TestBrokerPolicyReplyHash(t *testing.T) {
+	doc := encodedDoc(t, &policy.GuestDoc{BlockImageLoad: true})
+	c := &fakeBrokerClient{state: proto.StateRunning, caps: proto.CapPolicy1, brokerHashes: []policy.Hash{policy.HashOf(doc)}, replyHash: &policy.Hash{2}}
+	_, _, err := bootPolicy(t, c, doc)
+	var ce *CodedError
+	if !errors.As(err, &ce) || ce.Code != CodePolicyChanged || !c.closed {
+		t.Fatalf("err %v, closed %v", err, c.closed)
 	}
 }
 

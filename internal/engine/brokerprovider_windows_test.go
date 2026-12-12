@@ -75,14 +75,17 @@ type fakeBrokerClient struct {
 	caps         uint32
 	brokerHashes []policy.Hash
 	starts       []proto.Request
+	// replyHash, if set, is the hash a successful start reply carries instead.
+	replyHash *policy.Hash
 }
 
-func (f *fakeBrokerClient) VersionInfo() (proto.Reply, error) {
+func (f *fakeBrokerClient) Version() (uint8, string, error) {
 	if f.oldProto {
-		return proto.Reply{ProtoVersion: proto.Version - 1, BrokerVersion: "old"}, nil
+		return proto.Version - 1, "old", nil
 	}
-	return proto.Reply{ProtoVersion: proto.Version, BrokerVersion: "test", Capabilities: f.caps}, nil
+	return proto.Version, "test", nil
 }
+func (f *fakeBrokerClient) Capabilities() uint32                 { return f.caps }
 func (f *fakeBrokerClient) SetDataLocation(windows.Handle) error { return f.dataErr }
 func (f *fakeBrokerClient) Start(req proto.Request) (proto.Reply, error) {
 	f.mu.Lock()
@@ -101,6 +104,9 @@ func (f *fakeBrokerClient) Start(req proto.Request) (proto.Reply, error) {
 	}
 	if f.noSecret {
 		return proto.Reply{State: proto.StateRunning, VMID: [16]byte{1}}, nil
+	}
+	if f.replyHash != nil {
+		hash = *f.replyHash
 	}
 	return proto.Reply{State: proto.StateRunning, VMID: [16]byte{1}, Secret: vmsecret.Secret{9}, PolicyHash: hash}, nil
 }

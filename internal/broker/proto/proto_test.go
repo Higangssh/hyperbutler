@@ -3,6 +3,7 @@ package proto
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io"
 	"strings"
@@ -53,8 +54,9 @@ func TestReplyRoundTrip(t *testing.T) {
 	id := [16]byte{1, 2, 3}
 	for _, r := range []Reply{
 		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: Version, BrokerVersion: "0.1.0-dev"},
-		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: Version, BrokerVersion: "0.4.0", Capabilities: CapPolicy1},
-		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: Version, BrokerVersion: "9", Capabilities: 0xffffffff}, // unknown bits are kept
+		{Type: ReplyFlag | uint8(OpCapabilities), Capabilities: CapPolicy1},
+		{Type: ReplyFlag | uint8(OpCapabilities), Capabilities: 0xffffffff}, // unknown bits are kept
+		{Type: ReplyFlag | uint8(OpCapabilities)},
 		{Type: ReplyFlag | uint8(OpStatus), State: StateRunning, CPUs: 2, MemoryMB: 2048, VMID: id, PolicyHash: policy.Hash{7}},
 		{Type: TypeError, Code: CodePolicyDenied, Message: "DisableSandbox"},
 		{Type: ReplyFlag | uint8(OpStart), State: StateRunning, CPUs: 2, MemoryMB: 2048, VMID: id, DataLocationSet: true},
@@ -82,7 +84,7 @@ func TestReplyRoundTrip(t *testing.T) {
 func TestEncodeRejectsInvalid(t *testing.T) {
 	for _, r := range []Request{
 		{},
-		{Op: 9},
+		{Op: 10},
 		{Op: OpOpenEndpoint, Force: true},
 		{Op: OpStart, Force: true},
 		{Op: OpStatus, Handle: 4},
@@ -114,6 +116,7 @@ func TestEncodeRejectsInvalid(t *testing.T) {
 		{Type: ReplyFlag | uint8(OpStatus), State: StateRunning, CPUs: 1, MemoryMB: 1024, PolicyHash: policy.Hash{1}},
 		{Type: ReplyFlag | uint8(OpStop), PolicyHash: policy.Hash{1}},
 		{Type: ReplyFlag | uint8(OpStatus), State: StateStopped, CPUs: 1, MemoryMB: 1024, Capabilities: 1},
+		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: Version, BrokerVersion: "0.4.0", Capabilities: 1}, // the version reply never grows
 	} {
 		if _, err := EncodeReply(r); !errors.Is(err, ErrInvalid) {
 			t.Errorf("EncodeReply(%+v) = %v, want ErrInvalid", r, err)
@@ -139,7 +142,7 @@ func TestDecodeStrict(t *testing.T) {
 		{"oversize", append(frame(Version, uint8(OpStart)), make([]byte, MaxFrameSize)...)},
 		{"version 0", frame(0, uint8(OpStart))},
 		{"version 2", frame(2, uint8(OpStart))},
-		{"unknown op", frame(Version, 9)},
+		{"unknown op", frame(Version, 10)},
 		{"open-endpoint with a field", frame(Version, uint8(OpOpenEndpoint), 1, 1, 1)},
 		{"op 0", frame(Version, 0)},
 		{"reply as request", frame(Version, ReplyFlag|uint8(OpStop))},
@@ -184,7 +187,7 @@ func TestDecodeReplyStrict(t *testing.T) {
 		frame(Version, ReplyFlag|uint8(OpStatus), 7, 1, 2),  // CPUs, memory missing
 		frame(Version, uint8(OpStatus)),                     // request as reply
 		frame(Version, ReplyFlag|uint8(OpStop), 8, 16),      // VMID truncated
-		frame(Version, ReplyFlag|9),                         // unknown reply
+		frame(Version, ReplyFlag|10),                        // unknown reply
 		frame(Version, ReplyFlag|uint8(OpVersion), 5, 1, 1), // broker version missing
 	} {
 		if r, err := DecodeReply(in); !errors.Is(err, ErrInvalid) {
@@ -475,5 +478,17 @@ func TestEndpointAndSecret(t *testing.T) {
 		if r, err := DecodeReply(in); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: DecodeReply(%x) = %+v, %v; want ErrInvalid", name, in, r, err)
 		}
+	}
+}
+
+// The version reply is the one frame every client of every protocol version must read
+// (the package's rule): it is pinned to the bytes protocol 1 had in phase 1 of ADR 0013.
+func TestVersionReplyFrozen(t *testing.T) {
+	b, err := EncodeReply(Reply{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: Version, BrokerVersion: "0.4.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(b); got != "000c01810501010605302e342e30" {
+		t.Fatalf("version reply %s", got)
 	}
 }

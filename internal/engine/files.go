@@ -79,9 +79,10 @@ const (
 	// CodePolicyGuest: the guest image cannot take, or refused, the policy document
 	// the VM booted with, so its dockerd does not start.
 	CodePolicyGuest = "policy-guest"
-	// CodePolicyChanged: the machine's policy changed while the VM started, so the
-	// broker's and this engine's documents differ (ADR 0013, phase 2). Starting again
-	// picks up the new one.
+	// CodePolicyChanged: the broker's and this engine's guest policy documents differ
+	// (ADR 0013, phase 2): the machine's policy changed since the engine read it, or the
+	// two are from releases that build the document differently. Starting again picks
+	// up a changed policy.
 	CodePolicyChanged = "policy-changed"
 	// CodePolicyUnenforceable: the broker or the guest image cannot enforce the
 	// machine's policy (an older guest image, or a document over its limit), so no

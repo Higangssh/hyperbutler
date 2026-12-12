@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/Higangssh/hyperbutler/internal/guestctl"
 	"github.com/Higangssh/hyperbutler/internal/policy"
@@ -21,19 +22,10 @@ const (
 
 // GuestPolicySource returns a Config.GuestPolicy that builds pol's guest policy document
 // the way the broker does: the policy's values and, when it needs them, the machine's
-// root certificates. A reload reads the machine's policy again; the engine's own checks
-// keep the snapshot they started with (the guest enforces the document either way).
-func GuestPolicySource(pol *policy.Policy) func(reload bool) ([]byte, error) {
-	return func(reload bool) ([]byte, error) {
-		p := pol
-		if reload {
-			p = policy.Load()
-			if err := PolicyError(p); err != nil {
-				return nil, err
-			}
-		}
-		return guestPolicyBytes(p, wincert.PolicyRoots)
-	}
+// root certificates. pol is the engine's snapshot, the one its own checks use, so the
+// guest and the engine never hold two policies.
+func GuestPolicySource(pol *policy.Policy) func() ([]byte, error) {
+	return func() ([]byte, error) { return guestPolicyBytes(pol, wincert.PolicyRoots) }
 }
 
 // guestPolicyBytes encodes p's guest policy document, nil when it has none.
@@ -56,7 +48,10 @@ func guestPolicyBytes(p *policy.Policy, roots func() (policy.Roots, error)) ([]b
 // the guest's dockerd will not start: the guest image cannot take a document, or it
 // refused this one. A failed send on a dropped connection is not one: the next
 // connection sends it again.
-func sendPolicy(ctx context.Context, c *guestctl.Client, doc []byte, log *slog.Logger) error {
+//
+// logged is set once the installation was logged: a reconnect sends the same document
+// again, which the guest takes as a no-op.
+func sendPolicy(ctx context.Context, c *guestctl.Client, doc []byte, log *slog.Logger, logged *atomic.Bool) error {
 	r, err := c.Policy(ctx, doc)
 	var re *guestctl.RefusedError
 	switch {
@@ -66,7 +61,9 @@ func sendPolicy(ctx context.Context, c *guestctl.Client, doc []byte, log *slog.L
 		log.Debug("policy document not delivered; the next connection sends it again", "err", err)
 		return nil
 	case r.Code == guestctl.PolicyOK:
-		log.Info("the guest installed the managed policy", "bytes", len(doc), "sha256", policy.HashOf(doc).Hex())
+		if logged.CompareAndSwap(false, true) {
+			log.Info("the guest installed the managed policy", "bytes", len(doc), "sha256", policy.HashOf(doc).Hex())
+		}
 		return nil
 	}
 	return codeErr(CodePolicyGuest, fmt.Errorf("the guest refused the machine's managed policy (%v): %s", r.Code, r.Message))

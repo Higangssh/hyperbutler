@@ -268,9 +268,10 @@ before implementation; see "Review of the wire interface" below.
     printable ASCII (the reader refuses anything else), so the escaping is only `\"` and
     `\\`. A golden test pins the exact bytes. A change to the format is a new version line.
   - The normalizers are part of format 1: lower-casing, the Docker Hub aliases, CIDR
-    masking, NO_PROXY normalization and de-duplication all shape the bytes. A golden
-    corpus of registry inputs and the documents they give is shared by the broker and
-    engine tests. Changing a normalizer means format 2.
+    masking, NO_PROXY normalization and de-duplication all shape the bytes. The broker
+    and the engine build the document with the same package, and a golden test pins
+    its bytes, so a normalizer change shows up as a golden-test failure. Changing a
+    normalizer means format 2.
   - Fields:
     - `allow`, `mirrors` and `insecure`: the mandatory lists, normalized as in phase 1, in
       the order IT wrote them.
@@ -306,9 +307,11 @@ before implementation; see "Review of the wire interface" below.
   request, and the broker compares it with its own before it boots anything. This keeps
   the broker protocol to 32 bytes (rule 7) and adds no file the broker writes. Because a
   mismatch is caught before boot, no VM is left waiting for a document that cannot come.
-  On a mismatch the engine reads once more and retries the start once. After that, the
-  error says whether the policy changed during the start or the engine and broker
-  versions disagree (the broker's capabilities name its format).
+  On a mismatch the start fails (`policy-changed`) and is not retried: a retry with a
+  policy read again would leave the engine's own checks on the old snapshot while the
+  guest enforces the new one. Starting again reads the current policy (REQ-POL-005).
+  The error says that the policy changed or that hyperbutler and the broker are from
+  releases that build the document differently.
 - **Kernel command line.**
   - `hyperbutler.policy=<64 lowercase hex>`, at most once.
   - `vmtemplate` refuses a developer command line that sets it.
@@ -317,9 +320,18 @@ before implementation; see "Review of the wire interface" below.
     `DisableSandbox` as IT's only lever. Until then the IT docs name `DisableSandbox` as
     the control for sessions.
 - **Broker protocol** (still version 1; new optional tags and codes).
-  - The version reply gains an optional `Capabilities` bitmask. `CapPolicy1` means the
-    broker builds and enforces format 1. A client sets `FeaturePolicy` in a start
-    request, and the policy hash tag, only when the broker advertises `CapPolicy1`.
+  - A new verb, `OpCapabilities`, answers with a `Capabilities` bitmask. `CapPolicy1`
+    means the broker builds and enforces format 1. A client sets `FeaturePolicy` in a
+    start request, and the policy hash tag, only when the broker advertises
+    `CapPolicy1`.
+  - The version reply does not change. Its bytes are pinned by a test: every older
+    client must read it, and an older client refuses a reply with a tag it does not
+    know. (The first draft put `Capabilities` in the version reply, which stopped every
+    phase 1 client from starting against an upgraded broker.)
+  - The client asks for capabilities on the shared endpoint's connection, after
+    `OpOpenEndpoint`, which it closes anyway. An older broker refuses the unknown verb
+    and ends that connection, and the client reads that as no capabilities. This
+    costs no extra connection.
   - With a broker that does not advertise it, an older broker with phase 1 only, the
     engine keeps phase 1's advisory behaviour. `doctor` then says the broker cannot
     enforce the policy and that an admin must upgrade it (REQ-POL-005). Every start
@@ -364,10 +376,17 @@ before implementation; see "Review of the wire interface" below.
     the daemon.json transfer has settled, in whichever order they arrive;
   - this holds whether or not the start asked for `FeatureDaemonConfig`.
 
-  Integration tests:
-  - With a hash, and daemon.json and the environment sent but no document, dockerd is
-    not running after 60 seconds.
-  - With the document sent after daemon.json, dockerd starts with the policy's values.
+  Integration test (`TestHCSPolicyGate` in `internal/broker`, tagged `integration`; it
+  needs a guest image built from the same tree):
+  - With a hash, and daemon.json sent but no document, dockerd is not running after 60
+    seconds.
+  - A document with another hash is refused.
+  - With the document sent after daemon.json, dockerd starts.
+
+  The engine sends the document before daemon.json. In the other order, which only a
+  client other than the engine uses, dockerd's first start with that daemon.json is
+  not watched: a file that passes `--validate` but stops dockerd powers the VM off
+  instead of being rolled back. Only that client's own VM is affected.
 - **Engine.**
   - The engine keeps the document bytes it committed. It re-sends exactly those on a
     reconnect, after sleep for example, as it already does for the environment. Its
@@ -390,6 +409,11 @@ before implementation; see "Review of the wire interface" below.
   the docker-container driver, kind, and Docker-in-Docker.
 - **Any container with root in the guest,** for example `--privileged`, which can undo the
   gate. Option 3 is the answer, in its own ADR.
+- **An unpinned image.** The guest's refusal to start dockerd without the document is
+  code in the image, so the broker's image pin is part of the enforcement. A broker run
+  with `-allow-unpinned-image` (development only) can boot an older image, whose init
+  starts dockerd after its 30-second fallback whatever the command line says. Release
+  brokers are pinned.
 - **Members of Hyper-V Administrators.** They can boot any image with any command line.
   `doctor` warns when a mandatory policy is set and the user is a member. The MSI adds
   members only with `ADDHYPERVADMIN=1`.
@@ -487,7 +511,7 @@ Its findings and the answers:
   controls, minus `Disallowed`.
 - **Two canonicalizers would drift, and a mismatch would boot a VM no document could
   satisfy.** Fixed: the start request carries the engine's hash and the broker refuses
-  before boot. The normalizers are frozen under format 1 with a shared corpus.
+  before boot. The normalizers are frozen under format 1 by the golden test.
 - **Set-but-empty would collapse into "not set" and drop a lock.** Fixed: `[]` and `""`
   are explicit.
 - **Phase 2 would trust roots that phase 1 drops** (`Disallowed`). Fixed as above.

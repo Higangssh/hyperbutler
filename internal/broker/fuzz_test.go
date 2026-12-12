@@ -70,9 +70,14 @@ func (m *fuzzModel) check(t *testing.T, req proto.Request, rep proto.Reply) {
 	}
 	switch req.Op {
 	case proto.OpVersion:
-		want := proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), ProtoVersion: proto.Version, BrokerVersion: "fuzz-1", Capabilities: proto.CapPolicy1}
+		want := proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), ProtoVersion: proto.Version, BrokerVersion: "fuzz-1"}
 		if rep != want {
 			t.Fatalf("version: reply %+v", rep)
+		}
+	case proto.OpCapabilities:
+		// The fuzzed broker reads no machine policy: no capabilities.
+		if want := (proto.Reply{Type: proto.ReplyFlag | uint8(req.Op)}); rep != want {
+			t.Fatalf("capabilities: reply %+v", rep)
 		}
 	case proto.OpStart:
 		wantErr(proto.CodeNoDataLocation)
@@ -106,8 +111,8 @@ func (m *fuzzModel) check(t *testing.T, req proto.Request, rep proto.Reply) {
 // fuzzEndpoint is the per-user endpoint name the shared endpoint's opener hands out.
 const fuzzEndpoint = `\\.\pipe\hyperbutler-broker-fuzz`
 
-// checkShared is the model of the shared endpoint: version and open-endpoint are
-// answered, every other verb is refused, and no reply carries VM state or a secret.
+// checkShared is the model of the shared endpoint: version, capabilities and
+// open-endpoint are answered, every other verb is refused, and no reply carries VM state or a secret.
 func checkShared(t *testing.T, req proto.Request, rep proto.Reply) {
 	t.Helper()
 	if !rep.Secret.IsZero() || rep.VMID != ([16]byte{}) {
@@ -116,9 +121,11 @@ func checkShared(t *testing.T, req proto.Request, rep proto.Reply) {
 	var want proto.Reply
 	switch req.Op {
 	case proto.OpVersion:
-		want = proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), ProtoVersion: proto.Version, BrokerVersion: "fuzz-1", Capabilities: proto.CapPolicy1}
+		want = proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), ProtoVersion: proto.Version, BrokerVersion: "fuzz-1"}
 	case proto.OpOpenEndpoint:
 		want = proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), PipeName: fuzzEndpoint}
+	case proto.OpCapabilities:
+		want = proto.Reply{Type: proto.ReplyFlag | uint8(req.Op)}
 	default:
 		if !rep.IsError() || rep.Code != proto.CodeWrongEndpoint {
 			t.Fatalf("%v on the shared endpoint: reply %+v, want CodeWrongEndpoint", req.Op, rep)
