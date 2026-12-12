@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Higangssh/hyperbutler/internal/guestctl"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/ctl"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/wire"
 	"github.com/Higangssh/hyperbutler/internal/transport"
@@ -127,6 +128,31 @@ func TestBuildCmdLine(t *testing.T) {
 	}
 }
 
+// The policy hash goes on the command line once, after daemon.json, and the guest's
+// parser reads back the same hash (ADR 0013, phase 2).
+func TestBuildPolicyHash(t *testing.T) {
+	s := *golden["release"]
+	s.PolicyHash = policy.HashOf([]byte("doc"))
+	c, err := Build(&s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(c.KernelCmdLine, " hyperbutler.daemoncfg=1 "+policy.CmdlineKey+"="+s.PolicyHash.Hex()+" hyperbutler.data=") {
+		t.Fatalf("command line %q", c.KernelCmdLine)
+	}
+	h, ok, err := policy.HashFromCmdline(c.KernelCmdLine)
+	if err != nil || !ok || h != s.PolicyHash {
+		t.Fatalf("read back %x, %v, %v", h, ok, err)
+	}
+	c, err = Build(golden["release"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := policy.HashFromCmdline(c.KernelCmdLine); ok || err != nil {
+		t.Fatalf("no policy: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestBuildRejects(t *testing.T) {
 	base := func() *Spec {
 		s := *golden["release"]
@@ -154,6 +180,8 @@ func TestBuildRejects(t *testing.T) {
 		"no secret":       func(s *Spec) { s.Secret = vmsecret.Secret{} },
 		"dev secret":      func(s *Spec) { s.Dev.ExtraCmdLine = " hyperbutler.secret=" + goldenSecret.Hex() },
 		"dev base secret": func(s *Spec) { s.Dev.CmdLine = "console=ttyS0 hyperbutler.secret=00" },
+		"dev policy":      func(s *Spec) { s.Dev.ExtraCmdLine = " hyperbutler.policy=" + goldenSecret.Hex() },
+		"dev base policy": func(s *Spec) { s.Dev.CmdLine = "console=ttyS0 hyperbutler.policy=00" },
 		"duplicate service": func(s *Spec) {
 			s.Dev.ExtraServices = []vm.Service{{ID: transport.VsockServiceID(DockerPort), ConnectSDDL: "D:P"}}
 		},
@@ -295,6 +323,7 @@ func TestBuildSandbox(t *testing.T) {
 		"share":        func(s *Spec) { s.Share = true },
 		"daemon":       func(s *Spec) { s.DaemonConfig = true },
 		"host gateway": func(s *Spec) { n := *s.Net; n.HostGateway = true; s.Net = &n },
+		"policy":       func(s *Spec) { s.PolicyHash = policy.Hash{1} },
 	} {
 		bad := s
 		mut(&bad)

@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -87,6 +88,33 @@ func FuzzRefDomain(f *testing.F) {
 		}
 		if !(&Policy{}).AllowsRegistry(d) {
 			t.Fatal("no policy refused a registry")
+		}
+	})
+}
+
+// FuzzDecodeGuestDoc: the guest's decoder accepts only canonical documents, so whatever
+// it accepts re-encodes to exactly the input (one byte form per document, one hash).
+func FuzzDecodeGuestDoc(f *testing.F) {
+	h := GuestDocHeader
+	for _, s := range []string{
+		h + `{"blockImageLoad":true}`,
+		h + `{"allow":["docker.io","*.corp.example"],"mirrors":[],"insecure":["10.0.0.0/8"],"roots":["AQ==","/w=="]}`,
+		h + `{"proxy":{"http":"http://p:3128","noProxy":".corp,10.0.0.0/8"}}`,
+		h + `{"mirrors":["https://m.corp/"]}`,
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, in []byte) {
+		d, err := DecodeGuestDoc(in)
+		if err != nil {
+			return
+		}
+		out, err := d.Encode()
+		if err != nil {
+			t.Fatalf("accepted %q but cannot encode it: %v", in, err)
+		}
+		if !bytes.Equal(out, in) {
+			t.Fatalf("accepted a non-canonical document:\n%q\nre-encodes to\n%q", in, out)
 		}
 	})
 }

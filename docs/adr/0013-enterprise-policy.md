@@ -256,6 +256,126 @@ rather than fail mid-copy); its volumes go through the API like any client's.
     say.
 - **Sandbox.** With `DisableSandbox` set, the broker refuses sandbox VMs.
 
+#### Phase 2 wire interface
+
+This part is shared by the broker, the engine and the guest, so it lands first, on its own,
+before the gate, the relay check and the guest-side locks. It was reviewed adversarially
+before implementation; see "Review of the wire interface" below.
+
+- **Guest policy document, format 1** (`internal/policy`, built on every platform).
+  - The bytes are `hyperbutler-guest-policy-v1\n` followed by one JSON object, written by
+    a fixed encoder: fixed field order, no whitespace, no HTML escaping. Every value is
+    printable ASCII (the reader refuses anything else), so the escaping is only `\"` and
+    `\\`. A golden test pins the exact bytes. A change to the format is a new version line.
+  - The normalizers are part of format 1: lower-casing, the Docker Hub aliases, CIDR
+    masking, NO_PROXY normalization and de-duplication all shape the bytes. A golden
+    corpus of registry inputs and the documents they give is shared by the broker and
+    engine tests. Changing a normalizer means format 2.
+  - Fields:
+    - `allow`, `mirrors` and `insecure`: the mandatory lists, normalized as in phase 1, in
+      the order IT wrote them.
+    - `proxy`: the mandatory `http`, `https` and `noProxy` values.
+    - `blockImageLoad`: present only when it is true.
+    - `roots`: CA certificates, as base64 DER, sorted bytewise with duplicates removed.
+      They are present only when the allow-list is set and mandatory policy does not
+      disable `ImportWindowsCA`, since only an allow-list locks the CA bundle.
+  - An absent field is not set. `[]` and `""` are set to nothing. For mirrors, insecure
+    registries and the proxy that is the lock ("no mirrors", "no proxy"), so the encoder
+    never folds it into absence.
+  - **Which roots.** The roots come only from stores IT controls:
+    - the registry `Root` store of the local machine;
+    - its `.GroupPolicy` and `.Enterprise` stores;
+    - minus every certificate in the local machine's and Group Policy's `Disallowed`
+      stores, matched by SHA-256 of the DER.
+
+    `AuthRoot` is left out. It is Windows' on-demand cache of public roots, filled when any
+    process validates a chain, so a standard user can change it at will, and the stock
+    bundle already covers it. Entries that are not X.509, or are larger than 16 KiB, are
+    left out. The broker parses no certificate. The guest does not either; its
+    bundle loader skips blocks that do not parse.
+  - Only mandatory values count. A policy with none of these fields has no document and
+    no hash. That includes `DisableSandbox`, `DisableUpdateCheck`, `BlockImageLoad=0`
+    and the recommended keys.
+  - The hash is SHA-256 over the whole document, version line included.
+  - Limit: 1 MiB per document, counted on the encoded bytes. That is about 700 roots of
+    typical size, far above an IT-managed root set.
+  - The guest's decoder is strict and canonical. It refuses unknown fields, `null`, and
+    any input that does not re-encode to the same bytes. It is fuzzed.
+- **Who builds it.** The engine and the broker each build the document, with the same
+  code, from the same world-readable sources. The engine sends its hash in the start
+  request, and the broker compares it with its own before it boots anything. This keeps
+  the broker protocol to 32 bytes (rule 7) and adds no file the broker writes. Because a
+  mismatch is caught before boot, no VM is left waiting for a document that cannot come.
+  On a mismatch the engine reads once more and retries the start once. After that, the
+  error says whether the policy changed during the start or the engine and broker
+  versions disagree (the broker's capabilities name its format).
+- **Kernel command line.**
+  - `hyperbutler.policy=<64 lowercase hex>`, at most once.
+  - `vmtemplate` refuses a developer command line that sets it.
+  - Sandbox VMs never get it. A sandbox has no dockerd today. ADR 0009's phase 4 gives a
+    session its own docker, and that design must give such a session the hash or keep
+    `DisableSandbox` as IT's only lever. Until then the IT docs name `DisableSandbox` as
+    the control for sessions.
+- **Broker protocol** (still version 1; new optional tags and codes).
+  - The version reply gains an optional `Capabilities` bitmask. `CapPolicy1` means the
+    broker builds and enforces format 1. A client sets `FeaturePolicy` in a start
+    request, and the policy hash tag, only when the broker advertises `CapPolicy1`.
+  - With a broker that does not advertise it, an older broker with phase 1 only, the
+    engine keeps phase 1's advisory behaviour. `doctor` then says the broker cannot
+    enforce the policy and that an admin must upgrade it (REQ-POL-005). Every start
+    still works.
+  - A start with `FeaturePolicy` carries `PolicyHash`, the engine's hash, or no hash
+    when the engine found no document.
+  - The broker reads the policy key, and the certificate stores when needed, as SYSTEM
+    at every Docker VM start. It never impersonates the caller to read them.
+  - Start and status replies carry `PolicyHash` when the VM booted with one.
+  - New error codes:
+    - `CodePolicyInvalid`: a mandatory value does not parse. The message names the key.
+      The engine refuses the same policy, so this fails closed on both sides.
+    - `CodePolicyTooLarge`: the document is over its limit. This one is not IT's typo,
+      and the message says so.
+    - `CodePolicyChanged`: the request's hash is not the broker's. Nothing was booted.
+    - `CodePolicyUnsupported`: there is a document, but the start did not set
+      `FeaturePolicy`. Only an old or modified client does that. An old client cannot
+      decode the new code and fails with a decode error rather than boot a guest that
+      waits forever.
+    - `CodePolicyDenied`: a sandbox slot under `DisableSandbox`.
+- **Guest control channel** (still version 1; a new feature bit).
+  - `FeaturePolicy` in the hello reply means the image enforces format 1. The engine
+    sends policy frames only when the hello says so, hash or not: an older image refuses
+    the unknown type and drops the connection.
+  - The engine sends the document as `TPolicyChunk` frames, then `TPolicyCommit` (size and
+    SHA-256), before daemon.json and the dockerd environment. The guest answers with
+    `RPolicy`. Its codes:
+    - `PolicyOK`.
+    - `PolicyBadTransfer`: the chunks do not match the commit's size or hash.
+    - `PolicyMismatch`: the hash is not the command-line hash.
+    - `PolicyNotEnforced`: there is no hash on the command line; the bytes are dropped.
+    - `PolicyMalformed`: the hash matches but the decoder refuses the bytes. That would
+      be a broker bug.
+  - A matching document is installed once, at `/run/hyperbutler/policy` (tmpfs, root
+    only). Committing the same document again is OK, which covers a reconnect. A
+    different one is `PolicyMismatch`.
+- **Starting dockerd with a hash on the command line.** Today the init starts dockerd 30
+  seconds after boot even when no daemon.json came. That would let an engine get an
+  unenforced dockerd just by never sending the document. With a hash:
+  - the init has no timeout fallback, and starts dockerd only on `daemon.ready`;
+  - hyperbutlerd writes `daemon.ready` only when the policy document is installed and
+    the daemon.json transfer has settled, in whichever order they arrive;
+  - this holds whether or not the start asked for `FeatureDaemonConfig`.
+
+  Integration tests:
+  - With a hash, and daemon.json and the environment sent but no document, dockerd is
+    not running after 60 seconds.
+  - With the document sent after daemon.json, dockerd starts with the policy's values.
+- **Engine.**
+  - The engine keeps the document bytes it committed. It re-sends exactly those on a
+    reconnect, after sleep for example, as it already does for the environment. Its
+    phase 1 checks (`PolicyAdmit`, the daemon.json merge) use the same snapshot until the
+    VM restarts, so the host and the guest never enforce two lists.
+  - A hash with a guest that lacks `FeaturePolicy` means the image and the broker do not
+    match. The engine stops with a clear error instead of starting dockerd unenforced.
+
 ### What it does not stop (in the docs, next to each policy)
 
 - **Image content that comes in without a registry pull.**
@@ -273,6 +393,12 @@ rather than fail mid-copy); its volumes go through the API like any client's.
 - **Members of Hyper-V Administrators.** They can boot any image with any command line.
   `doctor` warns when a mandatory policy is set and the user is a member. The MSI adds
   members only with `ADDHYPERVADMIN=1`.
+- **The proxy path.** The proxy policies fix dockerd's configuration, not the network
+  path. The gate's CONNECT to the corporate proxy runs through the user's own network
+  stack, which can answer it and go direct. The allow-list and the CA lock still hold,
+  because TLS ends at the real registry with locked roots. IT's proxy logging and
+  filtering do not. Likewise, an `InsecureRegistries` entry gives up the content
+  guarantee for that host.
 - **Proxy credentials.** Credentials in `ProxyHttp` are readable by the user, as the policy
   key is world-readable.
 
@@ -345,6 +471,37 @@ The strongest argument left standing: the user owns the network path the gate de
 Phase 2 holds only because the CA, the mirrors and the insecure registries are locked along
 with the allow-list. Those locks break LAN-registry setups that work without a policy. That
 is the trade a company makes when it turns the allow-list on, and the docs say so.
+
+### Review of the wire interface
+
+The wire interface was reviewed adversarially on 2026-12-12, before any of it was built.
+Its findings and the answers:
+
+- **The init's 30-second fallback started dockerd without the document.** Fixed: with a
+  hash, there is no fallback, and `daemon.ready` waits for the document.
+- **A new client would break every start on an installed phase 1 broker,** which rejects
+  an unknown feature bit. Fixed: the `Capabilities` bitmask, with phase 1 behaviour
+  against an older broker.
+- **`LocalMachine\Root` includes the `AuthRoot` cache,** which any process fills. The hash
+  changed on its own, and a user could change it at will. Fixed: only the stores IT
+  controls, minus `Disallowed`.
+- **Two canonicalizers would drift, and a mismatch would boot a VM no document could
+  satisfy.** Fixed: the start request carries the engine's hash and the broker refuses
+  before boot. The normalizers are frozen under format 1 with a shared corpus.
+- **Set-but-empty would collapse into "not set" and drop a lock.** Fixed: `[]` and `""`
+  are explicit.
+- **Phase 2 would trust roots that phase 1 drops** (`Disallowed`). Fixed as above.
+- **Oversized and non-X.509 store entries were undefined.** Fixed: left out before
+  hashing.
+- **A reconnect would rebuild the document and fail on a VM that is fine.** Fixed: the
+  engine re-sends the committed bytes and keeps one snapshot.
+- **A sandbox with its own dockerd would escape the allow-list.** Recorded as a
+  constraint on ADR 0009's phase 4.
+- **"Proxy enforced" overclaimed.** Fixed in "What it does not stop".
+- **Policy frames sent to an older image would loop the connection.** Fixed: they are sent
+  only when the image advertises `FeaturePolicy`.
+- **The size limits were inconsistent, and the "invalid" message blamed IT for a size
+  problem.** Fixed: one limit on encoded bytes, and its own error code.
 
 ## Consequences
 

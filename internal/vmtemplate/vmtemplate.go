@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/Higangssh/hyperbutler/internal/hvaddr"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/vm"
 	"github.com/Higangssh/hyperbutler/internal/vmsecret"
 )
@@ -193,6 +194,10 @@ type Spec struct {
 	Share bool
 	// DaemonConfig tells the guest's init to wait for daemon.json on the control channel.
 	DaemonConfig bool
+	// PolicyHash is the SHA-256 of the machine's guest policy document (ADR 0013, phase
+	// 2), zero for none. It reaches the guest as policy.CmdlineKey, and the guest starts
+	// dockerd only with a document of this hash. A sandbox session never gets one.
+	PolicyHash policy.Hash
 	// Sandbox makes the VM a sandbox session (ADR 0009): its services are sbxd's three
 	// ports instead of the Docker API and the control channel, and it gets no share,
 	// daemon.json or host gateway.
@@ -236,7 +241,7 @@ const hashCapMB = 4096
 // Build renders s into the VM's configuration. The result passes vm.Config.Validate.
 //
 // The kernel command line is the base, the hash table sizes, the secret, the network, the share,
-// the developer additions, daemon.json, then the disks. The data disk is LUN 0 and the
+// the developer additions, daemon.json, the policy hash, then the disks. The data disk is LUN 0 and the
 // system disk follows it. The services are the Docker API and the guest control channel
 // (sbxd's two ports for a sandbox session), the network link and the share, in that order.
 func Build(s *Spec) (*vm.Config, error) {
@@ -253,6 +258,9 @@ func Build(s *Spec) (*vm.Config, error) {
 	// The guest refuses a command line with two secrets; refuse it here already.
 	if strings.Contains(s.Dev.CmdLine, vmsecret.CmdlineKey) || strings.Contains(s.Dev.ExtraCmdLine, vmsecret.CmdlineKey) {
 		return nil, fmt.Errorf("vmtemplate: the developer command line must not set %s", vmsecret.CmdlineKey)
+	}
+	if strings.Contains(s.Dev.CmdLine, policy.CmdlineKey) || strings.Contains(s.Dev.ExtraCmdLine, policy.CmdlineKey) {
+		return nil, fmt.Errorf("vmtemplate: the developer command line must not set %s", policy.CmdlineKey)
 	}
 	cmdline := s.Dev.CmdLine
 	if cmdline == "" {
@@ -271,8 +279,8 @@ func Build(s *Spec) (*vm.Config, error) {
 		{ID: hvaddr.VsockServiceID(ControlPort), ConnectSDDL: sddl},
 	}
 	if s.Sandbox {
-		if s.Share || s.DaemonConfig || s.Net != nil && s.Net.HostGateway {
-			return nil, errors.New("vmtemplate: a sandbox session gets no share, daemon config or host gateway")
+		if s.Share || s.DaemonConfig || s.Net != nil && s.Net.HostGateway || !s.PolicyHash.IsZero() {
+			return nil, errors.New("vmtemplate: a sandbox session gets no share, daemon config, host gateway or policy")
 		}
 		svcs = []vm.Service{
 			{ID: hvaddr.VsockServiceID(SandboxPort), ConnectSDDL: sddl},
@@ -312,6 +320,9 @@ func Build(s *Spec) (*vm.Config, error) {
 	svcs = append(svcs, s.Dev.ExtraServices...)
 	if s.DaemonConfig {
 		cmdline += " hyperbutler.daemoncfg=1"
+	}
+	if !s.PolicyHash.IsZero() {
+		cmdline += " " + policy.CmdlineKey + "=" + s.PolicyHash.Hex()
 	}
 	var disks []vm.Disk
 	if s.Data != "" {
