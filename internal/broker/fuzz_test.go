@@ -70,7 +70,7 @@ func (m *fuzzModel) check(t *testing.T, req proto.Request, rep proto.Reply) {
 	}
 	switch req.Op {
 	case proto.OpVersion:
-		want := proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), ProtoVersion: proto.Version, BrokerVersion: "fuzz-1"}
+		want := proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), ProtoVersion: proto.Version, BrokerVersion: "fuzz-1", Capabilities: proto.CapPolicy1}
 		if rep != want {
 			t.Fatalf("version: reply %+v", rep)
 		}
@@ -116,7 +116,7 @@ func checkShared(t *testing.T, req proto.Request, rep proto.Reply) {
 	var want proto.Reply
 	switch req.Op {
 	case proto.OpVersion:
-		want = proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), ProtoVersion: proto.Version, BrokerVersion: "fuzz-1"}
+		want = proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), ProtoVersion: proto.Version, BrokerVersion: "fuzz-1", Capabilities: proto.CapPolicy1}
 	case proto.OpOpenEndpoint:
 		want = proto.Reply{Type: proto.ReplyFlag | uint8(req.Op), PipeName: fuzzEndpoint}
 	default:

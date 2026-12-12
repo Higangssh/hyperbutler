@@ -156,6 +156,7 @@ func run(o options) error {
 		Backend:     backend,
 		Version:     version,
 		AllowedSIDs: []string{user},
+		Policy:      broker.MachinePolicy{},
 		Logf:        log.Printf,
 	})
 	if err != nil {

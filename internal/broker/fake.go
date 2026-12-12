@@ -58,7 +58,7 @@ func (f *FakeBackend) Start(_ context.Context, spec VMSpec) (VMStatus, error) {
 	if err != nil {
 		return VMStatus{}, err
 	}
-	vm := &VMStatus{Running: true, CPUs: spec.CPUs, MemoryMB: spec.MemoryMB, Secret: secret}
+	vm := &VMStatus{Running: true, CPUs: spec.CPUs, MemoryMB: spec.MemoryMB, Secret: secret, PolicyHash: spec.PolicyHash}
 	_, _ = rand.Read(vm.ID[:])
 	vm.ID[0] |= 1 // never all zero
 	f.vms[spec.Key()] = vm

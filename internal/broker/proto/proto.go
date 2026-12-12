@@ -38,6 +38,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/vmsecret"
 )
 
@@ -141,7 +142,21 @@ const (
 	FeatureDaemonConfig
 	// FeatureBlankDisk says the data disk was never written: the guest may format it.
 	FeatureBlankDisk
-	allFeatures = FeatureNet | FeatureShare | FeatureDaemonConfig | FeatureBlankDisk
+	// FeaturePolicy says the client delivers guest policy documents of format 1 (ADR
+	// 0013, phase 2), and that the request's PolicyHash is the client's own hash of the
+	// machine's document (none: the client found no document). A client sets it only
+	// when the broker's version reply advertises CapPolicy1.
+	FeaturePolicy
+	allFeatures = FeatureNet | FeatureShare | FeatureDaemonConfig | FeatureBlankDisk | FeaturePolicy
+)
+
+// Capability bits of a version reply. A client ignores the bits it does not know, so a
+// newer broker can add some; it uses a feature only when its bit is set.
+const (
+	// CapPolicy1 means the broker builds and enforces guest policy documents of format
+	// 1: it reads the machine's policy at every Docker VM start, puts the document's
+	// hash on the kernel command line, and accepts FeaturePolicy.
+	CapPolicy1 uint32 = 1 << iota
 )
 
 // Network flags of a start request with FeatureNet.
@@ -191,7 +206,21 @@ const (
 	// CodeEndpointSquatted: the caller's per-user pipe name is already taken by a pipe
 	// the broker did not create. The broker does not fall back to another name.
 	CodeEndpointSquatted Code = 15
-	maxCode                   = CodeEndpointSquatted
+	// The policy codes (ADR 0013, phase 2). Nothing was booted when one is returned.
+	//
+	// CodePolicyInvalid: a mandatory policy value does not parse; the message names it.
+	CodePolicyInvalid Code = 16
+	// CodePolicyTooLarge: the guest policy document is over its limit (not IT's typo).
+	CodePolicyTooLarge Code = 17
+	// CodePolicyChanged: the request's PolicyHash is not the broker's own.
+	CodePolicyChanged Code = 18
+	// CodePolicyUnsupported: the machine has a policy document, but the start did not set
+	// FeaturePolicy.
+	CodePolicyUnsupported Code = 19
+	// CodePolicyDenied: policy turns the request's feature off (a sandbox slot under
+	// DisableSandbox).
+	CodePolicyDenied Code = 20
+	maxCode               = CodePolicyDenied
 )
 
 func (c Code) valid() bool { return c >= CodeBadRequest && c <= maxCode }
@@ -227,6 +256,11 @@ type Request struct {
 	// OpSetDataLocation: the value of a directory handle in the caller's own process.
 	// The broker duplicates it from the authenticated client process.
 	Handle uint64
+
+	// OpStart with FeaturePolicy: the client's hash of the machine's guest policy
+	// document, zero when it found none. The broker refuses the start with
+	// CodePolicyChanged when its own hash differs, before it boots anything.
+	PolicyHash policy.Hash
 }
 
 // Reply is a decoded reply. Type is ReplyFlag|op for success and TypeError for failure.
@@ -255,6 +289,13 @@ type Reply struct {
 
 	// OpOpenEndpoint: the caller's own endpoint.
 	PipeName string
+
+	// OpVersion: Cap* bits. Unknown bits are kept, not refused.
+	Capabilities uint32
+
+	// OpStart, OpStatus, OpResize and OpPause: the hash of the guest policy document the
+	// running VM booted with (ADR 0013, phase 2); zero when it has none or no VM runs.
+	PolicyHash policy.Hash
 }
 
 // IsError reports whether r is an error reply.
@@ -294,7 +335,9 @@ const (
 	tagPipeName        = 18
 	tagSecret          = 19
 	tagSlot            = 20
-	maxTag             = tagSlot
+	tagCapabilities    = 21
+	tagPolicyHash      = 22
+	maxTag             = tagPolicyHash
 )
 
 type kind uint8
@@ -309,6 +352,7 @@ const (
 	kindIPv4   // 4 bytes in network order, not all zero
 	kindString // 1..max bytes of printable ASCII
 	kindSecret // vmsecret.Size bytes, not all zero
+	kindHash   // a policy.Hash, not all zero
 )
 
 type fieldSpec struct {
@@ -335,6 +379,7 @@ var (
 	optMsgStr = &fieldSpec{kind: kindString, max: MaxMessageLen}
 	reqPipe   = &fieldSpec{kind: kindString, required: true, max: MaxPipeNameLen}
 	optSecret = &fieldSpec{kind: kindSecret}
+	optHash   = &fieldSpec{kind: kindHash}
 )
 
 var statusSchema = schema{
@@ -344,12 +389,14 @@ var statusSchema = schema{
 	tagVMID:            optGUID,
 	tagDataLocationSet: optBool,
 	tagSecret:          optSecret,
+	tagPolicyHash:      optHash,
 }
 
 var schemas = map[uint8]*schema{
 	uint8(OpVersion): {},
 	uint8(OpStart): {tagCPUs: optU32, tagMemoryMB: optU32, tagFeatures: optU8,
-		tagNetAddr: optIPv4, tagNetPrefix: optU8, tagNetMTU: optU16, tagNetFlags: optU8, tagSlot: optU8},
+		tagNetAddr: optIPv4, tagNetPrefix: optU8, tagNetMTU: optU16, tagNetFlags: optU8, tagSlot: optU8,
+		tagPolicyHash: optHash},
 	uint8(OpStop):            {tagForce: optBool, tagSlot: optU8},
 	uint8(OpStatus):          {tagSlot: optU8},
 	uint8(OpResize):          {tagCPUs: optU32, tagMemoryMB: optU32, tagSlot: optU8},
@@ -357,7 +404,7 @@ var schemas = map[uint8]*schema{
 	uint8(OpPause):           {tagResume: optBool, tagSlot: optU8},
 	uint8(OpOpenEndpoint):    {},
 
-	ReplyFlag | uint8(OpVersion):         {tagProtoVersion: reqU8, tagBrokerVersion: reqVerStr},
+	ReplyFlag | uint8(OpVersion):         {tagProtoVersion: reqU8, tagBrokerVersion: reqVerStr, tagCapabilities: optU32},
 	ReplyFlag | uint8(OpStart):           &statusSchema,
 	ReplyFlag | uint8(OpStop):            {},
 	ReplyFlag | uint8(OpStatus):          &statusSchema,
@@ -376,6 +423,7 @@ type fields struct {
 	guid    [16]byte
 	ipv4    [4]byte
 	secret  vmsecret.Secret
+	hash    policy.Hash
 }
 
 // The u8, u16 and u32 accessors narrow a decoded number to its tag's wire width.
@@ -412,6 +460,8 @@ func kindSize(k kind) int {
 		return 4
 	case kindSecret:
 		return vmsecret.Size
+	case kindHash:
+		return len(policy.Hash{})
 	}
 	return -1
 }
@@ -506,6 +556,11 @@ func decodeFrame(b []byte) (uint8, *fields, error) {
 				if f.secret.IsZero() {
 					return 0, nil, invalid("tag %d: zero secret", tag)
 				}
+			case kindHash:
+				copy(f.hash[:], v)
+				if f.hash.IsZero() {
+					return 0, nil, invalid("tag %d: zero hash", tag)
+				}
 			}
 			// An optional number is encoded only when it is not zero (canonical form).
 			if !spec.required && spec.kind >= kindU8 && spec.kind <= kindU64 && f.num[tag] == 0 {
@@ -533,18 +588,19 @@ func DecodeRequest(b []byte) (Request, error) {
 		return Request{}, invalid("type 0x%02x is not a request", typ)
 	}
 	r := Request{
-		Op:        Op(typ),
-		Force:     f.num[tagForce] == 1,
-		CPUs:      f.u32(tagCPUs),
-		MemoryMB:  f.u32(tagMemoryMB),
-		Handle:    f.num[tagHandle],
-		Features:  f.u8(tagFeatures),
-		NetAddr:   f.ipv4,
-		NetPrefix: f.u8(tagNetPrefix),
-		NetMTU:    f.u16(tagNetMTU),
-		NetFlags:  f.u8(tagNetFlags),
-		Resume:    f.num[tagResume] == 1,
-		Slot:      f.u8(tagSlot),
+		Op:         Op(typ),
+		Force:      f.num[tagForce] == 1,
+		CPUs:       f.u32(tagCPUs),
+		MemoryMB:   f.u32(tagMemoryMB),
+		Handle:     f.num[tagHandle],
+		Features:   f.u8(tagFeatures),
+		NetAddr:    f.ipv4,
+		NetPrefix:  f.u8(tagNetPrefix),
+		NetMTU:     f.u16(tagNetMTU),
+		NetFlags:   f.u8(tagNetFlags),
+		Resume:     f.num[tagResume] == 1,
+		Slot:       f.u8(tagSlot),
+		PolicyHash: f.hash,
 	}
 	// decodeFrame rejected every optional number encoded with its zero value, so a
 	// zero here (CPUs or MemoryMB unchanged) was omitted, as the canonical form wants.
@@ -622,6 +678,7 @@ func (r *Request) Validate() error {
 	case OpStart:
 		zero.CPUs, zero.MemoryMB = r.CPUs, r.MemoryMB
 		zero.Features, zero.NetAddr, zero.NetPrefix, zero.NetMTU, zero.NetFlags = r.Features, r.NetAddr, r.NetPrefix, r.NetMTU, r.NetFlags
+		zero.PolicyHash = r.PolicyHash
 		if r.CPUs > MaxCPUs {
 			return invalid("start: %d CPUs", r.CPUs)
 		}
@@ -637,8 +694,11 @@ func (r *Request) Validate() error {
 		// A sandbox session gets neither the bind-mount file server, nor dockerd's
 		// configuration, nor the host gateway (ADR 0009: the project is copied in, and a
 		// session never reaches the host's loopback).
-		if r.Slot != 0 && (r.Features&(FeatureShare|FeatureDaemonConfig) != 0 || r.NetFlags&NetHostGateway != 0) {
-			return invalid("start: slot %d: share, daemon config and host gateway are for the Docker VM only", r.Slot)
+		if r.Slot != 0 && (r.Features&(FeatureShare|FeatureDaemonConfig|FeaturePolicy) != 0 || r.NetFlags&NetHostGateway != 0) {
+			return invalid("start: slot %d: share, daemon config, policy and host gateway are for the Docker VM only", r.Slot)
+		}
+		if !r.PolicyHash.IsZero() && r.Features&FeaturePolicy == 0 {
+			return invalid("start: a policy hash without FeaturePolicy")
 		}
 	case OpPause:
 		zero.Resume = r.Resume
@@ -671,6 +731,8 @@ func DecodeReply(b []byte) (Reply, error) {
 		DataLocationSet: f.num[tagDataLocationSet] == 1,
 		Secret:          f.secret,
 		PipeName:        f.str[tagPipeName],
+		Capabilities:    f.u32(tagCapabilities),
+		PolicyHash:      f.hash,
 	}
 	if err := r.Validate(); err != nil {
 		return Reply{}, err
@@ -697,6 +759,8 @@ func (r *Reply) Validate() error {
 		tagDataLocationSet: r.DataLocationSet,
 		tagPipeName:        r.PipeName != "",
 		tagSecret:          !r.Secret.IsZero(),
+		tagCapabilities:    r.Capabilities != 0,
+		tagPolicyHash:      !r.PolicyHash.IsZero(),
 	}
 	for tag, isSet := range set {
 		if isSet && sc[tag] == nil {
@@ -727,6 +791,9 @@ func (r *Reply) Validate() error {
 		// A secret belongs to a VM that exists.
 		if !r.Secret.IsZero() && (r.State == StateStopped || r.VMID == [16]byte{}) {
 			return invalid("status: a secret without a running VM")
+		}
+		if !r.PolicyHash.IsZero() && (r.State == StateStopped || r.VMID == [16]byte{}) {
+			return invalid("status: a policy hash without a running VM")
 		}
 	case r.Type == ReplyFlag|uint8(OpVersion):
 		if r.ProtoVersion == 0 || r.BrokerVersion == "" {
@@ -815,6 +882,9 @@ func EncodeRequest(r Request) ([]byte, error) {
 	e.u8(tagNetFlags, r.NetFlags)
 	e.boolean(tagResume, r.Resume)
 	e.u8(tagSlot, r.Slot)
+	if !r.PolicyHash.IsZero() {
+		e.field(tagPolicyHash, r.PolicyHash[:])
+	}
 	return e.finish()
 }
 
@@ -842,6 +912,10 @@ func EncodeReply(r Reply) ([]byte, error) {
 	e.str(tagPipeName, r.PipeName)
 	if !r.Secret.IsZero() {
 		e.field(tagSecret, r.Secret[:])
+	}
+	e.u32(tagCapabilities, r.Capabilities)
+	if !r.PolicyHash.IsZero() {
+		e.field(tagPolicyHash, r.PolicyHash[:])
 	}
 	return e.finish()
 }

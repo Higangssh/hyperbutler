@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/vmsecret"
 )
 
@@ -40,6 +41,7 @@ func fuzzRequestSeeds() [][]byte {
 		{Op: OpSetDataLocation, Handle: MaxHandle},
 		{Op: OpStart, Slot: 1, Features: FeatureNet | FeatureBlankDisk, NetAddr: [4]byte{192, 168, 127, 0}, NetPrefix: 24, NetMTU: 1500},
 		{Op: OpStatus, Slot: MaxSlot},
+		{Op: OpStart, Features: FeaturePolicy | FeatureDaemonConfig, PolicyHash: policy.Hash{0xab, 31: 1}},
 		{Op: OpStop, Slot: 2, Force: true},
 		{Op: OpPause, Slot: 3, Resume: true},
 		{Op: OpResize, Slot: 1, MemoryMB: 1024},
@@ -128,6 +130,9 @@ func fuzzReplySeeds() [][]byte {
 		{Type: ReplyFlag | uint8(OpStart), State: StateRunning, CPUs: 2, MemoryMB: 2048, VMID: id, DataLocationSet: true},
 		{Type: ReplyFlag | uint8(OpStatus), State: StateStopped, CPUs: 2, MemoryMB: 2048},
 		{Type: ReplyFlag | uint8(OpResize), State: StateStopped, CPUs: 1, MemoryMB: MinMemoryMB},
+		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: Version, BrokerVersion: "0.4.0", Capabilities: CapPolicy1},
+		{Type: ReplyFlag | uint8(OpStatus), State: StateRunning, CPUs: 2, MemoryMB: 2048, VMID: id, Secret: sec, PolicyHash: policy.Hash{7}},
+		{Type: TypeError, Code: CodePolicyChanged, Message: "policy"},
 		{Type: ReplyFlag | uint8(OpStop)},
 		{Type: ReplyFlag | uint8(OpSetDataLocation)},
 		{Type: TypeError, Code: CodeBadRequest},

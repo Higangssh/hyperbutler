@@ -116,6 +116,8 @@ type ServiceConfig struct {
 	Instances int
 	Version   string
 	Backend   Backend
+	// Policy is the machine's managed policy (MachinePolicy); nil for none.
+	Policy PolicySource
 	// Sweep, if set, terminates the VMs an earlier broker left. It runs only once the
 	// pipe is this broker's: a broker that cannot serve (another process holds the name,
 	// which may be a broker still running its VMs) touches no VM.
@@ -136,7 +138,7 @@ func StartService(cfg ServiceConfig) (_ *Serving, err error) {
 	if cfg.Infof == nil {
 		cfg.Infof = func(string, ...any) {}
 	}
-	srv, err := New(Config{Backend: cfg.Backend, Version: cfg.Version, Logf: cfg.Warnf, MaxTotalMemoryMB: totalMemoryCap(cfg.Infof)})
+	srv, err := New(Config{Backend: cfg.Backend, Version: cfg.Version, Policy: cfg.Policy, Logf: cfg.Warnf, MaxTotalMemoryMB: totalMemoryCap(cfg.Infof)})
 	if err != nil {
 		return nil, err
 	}

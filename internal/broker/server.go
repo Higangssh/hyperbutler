@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/Higangssh/hyperbutler/internal/broker/proto"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/vmsecret"
 	"github.com/Higangssh/hyperbutler/internal/vmtemplate"
 )
@@ -64,6 +65,10 @@ type VMSpec struct {
 	Net *vmtemplate.Net
 	// Share, DaemonConfig and BlankDisk are the start request's feature bits.
 	Share, DaemonConfig, BlankDisk bool
+	// PolicyHash is the hash of the machine's guest policy document, which the broker
+	// built itself (ADR 0013, phase 2); zero for none. vmtemplate puts it on the kernel
+	// command line. Only a Docker VM (slot 0) gets one.
+	PolicyHash policy.Hash
 }
 
 // VMStatus is a backend's view of one owner's VM.
@@ -78,6 +83,16 @@ type VMStatus struct {
 	// start, given to the guest on its kernel command line, and sent to the owner only,
 	// on the owner's own endpoint.
 	Secret vmsecret.Secret
+	// PolicyHash is the hash on the running VM's command line, zero for none.
+	PolicyHash policy.Hash
+}
+
+// PolicySource is where the broker reads the machine's managed policy (ADR 0013, phase
+// 2): the registry and the certificate stores, as the broker's own account, at every
+// start. Its reads are world-readable data; nothing comes from the caller.
+type PolicySource interface {
+	Load() *policy.Policy
+	Roots() (policy.Roots, error)
 }
 
 // ErrNotRunning is returned by Backend.Stop, Backend.Resize and Backend.Pause when the
@@ -146,6 +161,10 @@ type Config struct {
 	// FirstFrameTimeout bounds the wait for the first frame on the shared endpoint
 	// (default 3 s), so connections that send nothing free its instances soon.
 	FirstFrameTimeout time.Duration
+
+	// Policy is the machine's managed policy. Nil is a machine without one (tests and
+	// developer brokers).
+	Policy PolicySource
 
 	// Logf receives internal errors that are not sent to the caller. Nil discards them.
 	Logf func(format string, args ...any)
@@ -446,7 +465,7 @@ func (s *Server) ServeConn(ctx context.Context, rw io.ReadWriter, p Peer, owner 
 func (s *Server) handleShared(sid string, req proto.Request) proto.Reply {
 	switch req.Op {
 	case proto.OpVersion:
-		return proto.Reply{Type: okType(req.Op), ProtoVersion: proto.Version, BrokerVersion: s.cfg.Version}
+		return s.versionReply()
 	case proto.OpOpenEndpoint:
 		s.mu.Lock()
 		open, closed := s.opener, s.closed
@@ -577,7 +596,7 @@ func (s *Server) runningMemory(ctx context.Context, sid string, u *userState, sk
 func (s *Server) handle(ctx context.Context, id Identity, p Peer, own *lease, req proto.Request) proto.Reply {
 	switch req.Op {
 	case proto.OpVersion:
-		return proto.Reply{Type: okType(req.Op), ProtoVersion: proto.Version, BrokerVersion: s.cfg.Version}
+		return s.versionReply()
 	case proto.OpOpenEndpoint:
 		return errorReply(proto.CodeWrongEndpoint, "this is already your own endpoint")
 	}
@@ -643,9 +662,14 @@ func (s *Server) handle(ctx context.Context, id Identity, p Peer, own *lease, re
 		if err := u.dataDir.revalidate(id.SID, s.cfg.validateDataDir); err != nil {
 			return rejectReply(err)
 		}
+		hash, refused := s.startPolicy(req)
+		if refused != nil {
+			return *refused
+		}
 		spec := VMSpec{Owner: id.SID, Slot: req.Slot, CPUs: cpus, MemoryMB: mem, DataDir: u.dataDir,
 			Net: startNet(req), Share: req.Features&proto.FeatureShare != 0,
-			DaemonConfig: req.Features&proto.FeatureDaemonConfig != 0, BlankDisk: req.Features&proto.FeatureBlankDisk != 0}
+			DaemonConfig: req.Features&proto.FeatureDaemonConfig != 0, BlankDisk: req.Features&proto.FeatureBlankDisk != 0,
+			PolicyHash: hash}
 		st, err = s.cfg.Backend.Start(ctx, spec)
 		switch {
 		case errors.Is(err, ErrImageRejected):
@@ -838,6 +862,85 @@ func (s *Server) internal(what string, err error) proto.Reply {
 	return errorReply(proto.CodeInternal, what+" failed")
 }
 
+// versionReply advertises the protocol version, the broker's version and its
+// capabilities.
+func (s *Server) versionReply() proto.Reply {
+	return proto.Reply{Type: okType(proto.OpVersion), ProtoVersion: proto.Version, BrokerVersion: s.cfg.Version,
+		Capabilities: proto.CapPolicy1}
+}
+
+// startPolicy applies the machine's policy to a start (ADR 0013, phase 2). For the
+// Docker VM it builds the guest policy document from the broker's own reads and returns
+// its hash, which goes on the kernel command line; it refuses the start when the policy
+// does not parse, the document is too large, the client does not deliver documents, or
+// the client's hash is not the broker's. For a sandbox session it applies
+// DisableSandbox. Every refusal comes before anything is booted.
+func (s *Server) startPolicy(req proto.Request) (policy.Hash, *proto.Reply) {
+	refuse := func(c proto.Code, msg string) (policy.Hash, *proto.Reply) {
+		r := errorReply(c, msg)
+		return policy.Hash{}, &r
+	}
+	if s.cfg.Policy == nil {
+		if req.Slot == 0 && !req.PolicyHash.IsZero() {
+			return refuse(proto.CodePolicyChanged, "the machine has no managed policy; restart hyperbutler")
+		}
+		return policy.Hash{}, nil
+	}
+	pol := s.cfg.Policy.Load()
+	if b := pol.Blocking(); len(b) > 0 {
+		return refuse(proto.CodePolicyInvalid, messageText(b[0].Error()))
+	}
+	if req.Slot != 0 {
+		if m := pol.Mandatory.DisableSandbox; m.Set && m.V {
+			return refuse(proto.CodePolicyDenied, "agent sandboxes are turned off by policy (DisableSandbox)")
+		}
+		return policy.Hash{}, nil
+	}
+	doc, err := pol.GuestDoc(s.cfg.Policy.Roots)
+	if err != nil {
+		s.cfg.Logf("broker: policy: %v", err)
+		return refuse(proto.CodeInternal, "reading the machine's policy failed")
+	}
+	var hash policy.Hash
+	if doc != nil {
+		b, err := doc.Encode()
+		switch {
+		case errors.Is(err, policy.ErrGuestDocTooLarge):
+			s.cfg.Logf("broker: policy: %v", err)
+			return refuse(proto.CodePolicyTooLarge, "the machine's policy with its root certificates is over the 1 MiB limit")
+		case err != nil:
+			s.cfg.Logf("broker: policy: %v", err)
+			return refuse(proto.CodeInternal, "building the guest policy document failed")
+		}
+		hash = policy.HashOf(b)
+	}
+	if req.Features&proto.FeaturePolicy == 0 {
+		if !hash.IsZero() {
+			return refuse(proto.CodePolicyUnsupported, "this machine has a managed policy; update hyperbutler")
+		}
+		return policy.Hash{}, nil
+	}
+	if req.PolicyHash != hash {
+		return refuse(proto.CodePolicyChanged, "the managed policy changed during the start, or hyperbutler and the broker disagree on it")
+	}
+	return hash, nil
+}
+
+// messageText makes s fit an error reply's message: printable ASCII, at most
+// proto.MaxMessageLen bytes.
+func messageText(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c < 0x20 || c > 0x7e {
+			b[i] = '?'
+		}
+	}
+	if len(b) > proto.MaxMessageLen {
+		b = append(b[:proto.MaxMessageLen-3], "..."...)
+	}
+	return string(b)
+}
+
 // noSlot is a slot number no VM has, for runningMemory to count every slot.
 const noSlot = proto.MaxSlot + 1
 
@@ -852,7 +955,7 @@ func (s *Server) statusReply(op proto.Op, u *userState, vs *vmState, st VMStatus
 	if st.Running {
 		// statusReply serves the owner's own endpoint only (handle); the secret goes to
 		// the owner and nobody else.
-		r.State, r.VMID, r.Secret = proto.StateRunning, st.ID, st.Secret
+		r.State, r.VMID, r.Secret, r.PolicyHash = proto.StateRunning, st.ID, st.Secret, st.PolicyHash
 		if st.Paused {
 			r.State = proto.StatePaused
 		}

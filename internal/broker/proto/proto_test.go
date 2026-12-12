@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/vmsecret"
 )
 
@@ -31,6 +32,8 @@ func TestRequestRoundTrip(t *testing.T) {
 		{Op: OpResize, CPUs: MaxCPUs, MemoryMB: MaxMemoryMB},
 		{Op: OpSetDataLocation, Handle: 0x1a4},
 		{Op: OpSetDataLocation, Handle: MaxHandle},
+		{Op: OpStart, Features: FeaturePolicy},
+		{Op: OpStart, Features: FeaturePolicy | FeatureDaemonConfig, PolicyHash: policy.Hash{0xab, 31: 1}},
 	} {
 		b, err := EncodeRequest(r)
 		if err != nil {
@@ -50,6 +53,10 @@ func TestReplyRoundTrip(t *testing.T) {
 	id := [16]byte{1, 2, 3}
 	for _, r := range []Reply{
 		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: Version, BrokerVersion: "0.1.0-dev"},
+		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: Version, BrokerVersion: "0.4.0", Capabilities: CapPolicy1},
+		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: Version, BrokerVersion: "9", Capabilities: 0xffffffff}, // unknown bits are kept
+		{Type: ReplyFlag | uint8(OpStatus), State: StateRunning, CPUs: 2, MemoryMB: 2048, VMID: id, PolicyHash: policy.Hash{7}},
+		{Type: TypeError, Code: CodePolicyDenied, Message: "DisableSandbox"},
 		{Type: ReplyFlag | uint8(OpStart), State: StateRunning, CPUs: 2, MemoryMB: 2048, VMID: id, DataLocationSet: true},
 		{Type: ReplyFlag | uint8(OpStatus), State: StateStopped, CPUs: 2, MemoryMB: 2048},
 		{Type: ReplyFlag | uint8(OpResize), State: StateStopped, CPUs: 1, MemoryMB: MinMemoryMB},
@@ -103,6 +110,10 @@ func TestEncodeRejectsInvalid(t *testing.T) {
 		{Type: ReplyFlag | uint8(OpStop), State: StateRunning},
 		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: 1},
 		{Type: ReplyFlag | uint8(OpVersion), ProtoVersion: 1, BrokerVersion: strings.Repeat("v", MaxVersionLen+1)},
+		{Type: ReplyFlag | uint8(OpStatus), State: StateStopped, CPUs: 1, MemoryMB: 1024, PolicyHash: policy.Hash{1}},
+		{Type: ReplyFlag | uint8(OpStatus), State: StateRunning, CPUs: 1, MemoryMB: 1024, PolicyHash: policy.Hash{1}},
+		{Type: ReplyFlag | uint8(OpStop), PolicyHash: policy.Hash{1}},
+		{Type: ReplyFlag | uint8(OpStatus), State: StateStopped, CPUs: 1, MemoryMB: 1024, Capabilities: 1},
 	} {
 		if _, err := EncodeReply(r); !errors.Is(err, ErrInvalid) {
 			t.Errorf("EncodeReply(%+v) = %v, want ErrInvalid", r, err)
@@ -147,6 +158,9 @@ func TestDecodeStrict(t *testing.T) {
 		{"handle missing", frame(Version, uint8(OpSetDataLocation))},
 		{"handle pseudo", frame(Version, uint8(OpSetDataLocation), append([]byte{4, 8}, bytes.Repeat([]byte{0xff}, 8)...)...)},
 		{"handle as u32", frame(Version, uint8(OpSetDataLocation), u32(4, 0x10)...)},
+		{"zero policy hash", frame(Version, uint8(OpStart), cat([]byte{12, 1, FeaturePolicy}, []byte{22, 32}, make([]byte, 32))...)},
+		{"short policy hash", frame(Version, uint8(OpStart), cat([]byte{12, 1, FeaturePolicy}, []byte{22, 31}, bytes.Repeat([]byte{1}, 31))...)},
+		{"policy hash on stop", frame(Version, uint8(OpStop), cat([]byte{22, 32}, bytes.Repeat([]byte{1}, 32))...)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -272,7 +286,9 @@ func TestStartRejectsInvalid(t *testing.T) {
 	for name, r := range map[string]Request{
 		"cpus":                {Op: OpStart, CPUs: MaxCPUs + 1},
 		"memory low":          {Op: OpStart, MemoryMB: MinMemoryMB - 1},
-		"unknown feature":     {Op: OpStart, Features: 0x10},
+		"unknown feature":     {Op: OpStart, Features: 0x20},
+		"hash, no feature":    {Op: OpStart, PolicyHash: policy.Hash{1}},
+		"sandbox policy":      {Op: OpStart, Slot: 1, Features: FeaturePolicy},
 		"net without bit":     {Op: OpStart, NetMTU: 1500},
 		"addr without bit":    {Op: OpStart, NetAddr: [4]byte{10}},
 		"flags without bit":   {Op: OpStart, NetFlags: NetOffload},

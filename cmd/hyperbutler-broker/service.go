@@ -247,7 +247,7 @@ func startService(f serviceFlags, log serviceLog) (_ broker.ServiceInstance, err
 	cleanup = nil // StartService runs them, now or when the broker stops
 	s, err := broker.StartService(broker.ServiceConfig{
 		Pipe: broker.ServicePipe, Instances: broker.ServicePipeInstances, Version: version,
-		Backend: backend, Sweep: sweep, Infof: log.Infof, Warnf: log.Warnf,
+		Backend: backend, Policy: broker.MachinePolicy{}, Sweep: sweep, Infof: log.Infof, Warnf: log.Warnf,
 		Cleanup: func() { runAll(parts) },
 	})
 	if err != nil {

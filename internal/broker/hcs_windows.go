@@ -20,6 +20,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/broker/proto"
 	"github.com/Higangssh/hyperbutler/internal/guid"
 	"github.com/Higangssh/hyperbutler/internal/imageset"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/vm"
 	"github.com/Higangssh/hyperbutler/internal/vmsecret"
 	"github.com/Higangssh/hyperbutler/internal/vmtemplate"
@@ -194,6 +195,8 @@ type hcsVM struct {
 	// secret is unexported, so fmt would print its bytes; Format below keeps an hcsVM
 	// from ever printing it.
 	secret vmsecret.Secret
+	// policy is the hash of the guest policy document the VM booted with, zero for none.
+	policy policy.Hash
 }
 
 // Format prints an hcsVM as its compute system name only, never its secret.
@@ -505,14 +508,14 @@ func (b *HCSBackend) Start(ctx context.Context, spec VMSpec) (VMStatus, error) {
 	}
 	// The decoder refuses these for a session already (ADR 0009); the backend does not
 	// rely on it.
-	if spec.Slot != 0 && (spec.Share || spec.DaemonConfig || spec.Net != nil && spec.Net.HostGateway) {
-		return VMStatus{}, errors.New("broker: a sandbox session gets no share, daemon config or host gateway")
+	if spec.Slot != 0 && (spec.Share || spec.DaemonConfig || spec.Net != nil && spec.Net.HostGateway || !spec.PolicyHash.IsZero()) {
+		return VMStatus{}, errors.New("broker: a sandbox session gets no share, daemon config, host gateway or policy")
 	}
 	img, err := b.image(imageOf(spec.Slot))
 	if err != nil {
 		return VMStatus{}, err
 	}
-	v := &hcsVM{cpus: spec.CPUs, memoryMB: spec.MemoryMB, img: img}
+	v := &hcsVM{cpus: spec.CPUs, memoryMB: spec.MemoryMB, img: img, policy: spec.PolicyHash}
 	ok := false
 	defer func() {
 		if !ok {
@@ -549,6 +552,7 @@ func (b *HCSBackend) Start(ctx context.Context, spec VMSpec) (VMStatus, error) {
 		Kernel: img.set.Kernel, Initrd: img.set.Initrd, System: img.set.System,
 		Data: v.disk.Path(), BlankData: spec.BlankDisk,
 		Net: spec.Net, Share: spec.Share, DaemonConfig: spec.DaemonConfig,
+		PolicyHash:  spec.PolicyHash,
 		Sandbox:     spec.Slot != 0,
 		ConsolePipe: b.cfg.consolePipe,
 	})
@@ -620,7 +624,7 @@ func (v *hcsVM) status(running, paused bool) VMStatus {
 	if !running {
 		return VMStatus{}
 	}
-	return VMStatus{Running: true, Paused: paused, ID: v.rid.ToArray(), CPUs: v.cpus, MemoryMB: v.memoryMB, Secret: v.secret}
+	return VMStatus{Running: true, Paused: paused, ID: v.rid.ToArray(), CPUs: v.cpus, MemoryMB: v.memoryMB, Secret: v.secret, PolicyHash: v.policy}
 }
 
 // statusLocked asks HCS for the state of s's VM; a stopped VM is released and
