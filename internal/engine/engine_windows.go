@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -82,6 +83,13 @@ type Config struct {
 	// DaemonConfig, if set, delivers the user's daemon.json to the guest on every
 	// control connection; the guest's init waits for it before starting dockerd.
 	DaemonConfig *DaemonConfig
+	// GuestPolicy, if set, builds the machine's guest policy document (ADR 0013, phase
+	// 2; BootSpec.Policy). A broker that enforces policy boots the VM with its hash, and
+	// the document is sent on every control connection before daemon.json.
+	GuestPolicy func(reload bool) ([]byte, error)
+	// OnPolicy, if set, is told how the machine's policy applies to the booted VM:
+	// PolicyEnforced, PolicyAdvisory or "" (no policy).
+	OnPolicy func(mode string)
 	// ReadyTimeout bounds the wait for dockerd (90 s). ShutdownTimeout bounds the guest's
 	// orderly power-off before the VM is terminated (25 s).
 	ReadyTimeout, ShutdownTimeout time.Duration
@@ -349,7 +357,7 @@ func Run(ctx context.Context, cfg Config) (err error) {
 
 	var disk *dataDisk
 	dockerSvc := transport.VsockServiceID(DockerPort)
-	bs := BootSpec{CPUs: cfg.CPUs, MemoryMB: cfg.MemoryMB, Net: netSpec, Share: shares != nil, DaemonConfig: cfg.DaemonConfig != nil}
+	bs := BootSpec{CPUs: cfg.CPUs, MemoryMB: cfg.MemoryMB, Net: netSpec, Share: shares != nil, DaemonConfig: cfg.DaemonConfig != nil, Policy: cfg.GuestPolicy}
 	if cfg.Disk.Data != "" {
 		if disk, err = prepareDisk(cfg.Disk, cfg.DiskSize); err != nil {
 			return err
@@ -366,6 +374,24 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	}
 	r := &runner{cfg: &cfg, l: lease, log: log, step: step}
 	defer func() { r.stopVM() }()
+	if cfg.OnPolicy != nil {
+		switch {
+		case info.PolicyDoc != nil:
+			cfg.OnPolicy(PolicyEnforced)
+		case info.PolicyAdvisory:
+			cfg.OnPolicy(PolicyAdvisory)
+		case cfg.Broker == "" && cfg.GuestPolicy != nil:
+			// Developer mode boots the VM itself: nothing outside this process holds
+			// the policy. Whether there is one to hold is the document's question.
+			if doc, err := cfg.GuestPolicy(false); err == nil && doc != nil {
+				cfg.OnPolicy(PolicyAdvisory)
+			} else {
+				cfg.OnPolicy("")
+			}
+		default:
+			cfg.OnPolicy("")
+		}
+	}
 	vmid := info.RuntimeID
 	if cfg.OnCreated != nil {
 		cfg.OnCreated(info.VMID, vmid)
@@ -421,8 +447,25 @@ func Run(ctx context.Context, cfg Config) (err error) {
 		MaxBackoff:  2 * time.Second,
 		Logf:        func(f string, a ...any) { log.Debug(fmt.Sprintf(f, a...)) },
 	}
-	if dc := cfg.DaemonConfig; dc != nil {
-		sup.OnConnect = func(ctx context.Context, c *guestctl.Client) { dc.Connected(ctx, c) }
+	// policyErr is set when the guest cannot take the policy document the VM booted
+	// with: its dockerd never starts, so the run ends at once with the reason.
+	var policyErr atomic.Pointer[error]
+	if dc, doc := cfg.DaemonConfig, info.PolicyDoc; dc != nil || doc != nil {
+		sup.OnConnect = func(ctx context.Context, c *guestctl.Client) {
+			// The document first: dockerd starts only once it is installed (and
+			// daemon.json settled). The same bytes on every connection: the guest
+			// takes them again as a no-op, and nothing else would match its hash.
+			if doc != nil {
+				if err := sendPolicy(ctx, c, doc, log); err != nil {
+					policyErr.CompareAndSwap(nil, &err)
+					cancelRun()
+					return
+				}
+			}
+			if dc != nil {
+				dc.Connected(ctx, c)
+			}
+		}
 	}
 	var guard *hostGuard
 	gs := &guestStats{log: log}
@@ -459,6 +502,9 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	}
 
 	if err := waitPing(runCtx, target, cfg.ReadyTimeout); err != nil {
+		if pe := policyErr.Load(); pe != nil {
+			return *pe
+		}
 		if r.exited() {
 			return r.exitErr()
 		}

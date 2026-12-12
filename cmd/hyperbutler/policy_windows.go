@@ -75,6 +75,11 @@ func policyChecks(p *policy.Policy, member bool, st *engine.State) []DoctorCheck
 			Summary: "dockerd runs without the registry settings of the policy (RegistryMirrors, InsecureRegistries): it refused them: " + st.Daemon.Error,
 			Fix:     "Ask your IT department to check the values; hyperbutler config daemon validate shows the file's own problems."})
 	}
+	if st != nil && st.Phase.Live() && st.PolicyMode == engine.PolicyAdvisory {
+		out = append(out, DoctorCheck{ID: "policy", Status: doctorWarn,
+			Summary: "the running VM does not enforce the managed policy: the HCS access broker predates enforced policy, or hyperbutler runs in developer mode; only hyperbutler's own checks apply",
+			Fix:     "Your IT department installs the current hyperbutler (its broker enforces the policy in the VM)."})
+	}
 	if st != nil && st.Phase.Live() && st.PolicyDigest != p.Digest() {
 		out = append(out, DoctorCheck{ID: "policy", Status: doctorWarn,
 			Summary: "the running engine started with another policy; the current one applies after a restart",

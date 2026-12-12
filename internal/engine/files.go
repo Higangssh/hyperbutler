@@ -76,6 +76,17 @@ const (
 	// CodePolicyInvalid: a value of the machine's mandatory policy (ADR 0013) does not
 	// parse, so the engine does not start rather than run without it.
 	CodePolicyInvalid = "policy-invalid"
+	// CodePolicyGuest: the guest image cannot take, or refused, the policy document
+	// the VM booted with, so its dockerd does not start.
+	CodePolicyGuest = "policy-guest"
+	// CodePolicyChanged: the machine's policy changed while the VM started, so the
+	// broker's and this engine's documents differ (ADR 0013, phase 2). Starting again
+	// picks up the new one.
+	CodePolicyChanged = "policy-changed"
+	// CodePolicyUnenforceable: the broker or the guest image cannot enforce the
+	// machine's policy (an older guest image, or a document over its limit), so no
+	// dockerd is started without it.
+	CodePolicyUnenforceable = "policy-unenforceable"
 )
 
 // State is what the engine publishes about itself in state.json.
@@ -127,6 +138,10 @@ type State struct {
 	// PolicyDigest is the digest of the machine's policy the engine started with
 	// (policy.Digest, ADR 0013), so doctor can tell a policy changed since.
 	PolicyDigest string `json:"policyDigest,omitempty"`
+	// PolicyMode says how the machine's policy applies to the running VM (ADR 0013,
+	// phase 2): PolicyEnforced, the guest holds it; PolicyAdvisory, only this engine
+	// does (the broker predates phase 2, or developer mode); empty, no policy.
+	PolicyMode string `json:"policyMode,omitempty"`
 	// GuardPause is set while the free-space guard keeps the VM paused (REQ-DISK-010).
 	GuardPause *GuardPauseState `json:"guardPause,omitempty"`
 	// GuestFS is the guest file system on the data disk as hyperbutlerd last reported

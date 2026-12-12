@@ -17,6 +17,7 @@ import (
 
 	"github.com/Higangssh/hyperbutler/internal/broker"
 	"github.com/Higangssh/hyperbutler/internal/broker/proto"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/vmsecret"
 	"github.com/Higangssh/hyperbutler/internal/vmtemplate"
 )
@@ -68,23 +69,40 @@ type fakeBrokerClient struct {
 	// startErr are what SetDataLocation and Start return.
 	oldProto          bool
 	dataErr, startErr error
+	// caps is what the version reply advertises. With CapPolicy1 a start with
+	// FeaturePolicy must carry brokerHashes[0] (then [1], ... for later starts, the
+	// last one repeating), or it is refused with CodePolicyChanged.
+	caps         uint32
+	brokerHashes []policy.Hash
+	starts       []proto.Request
 }
 
-func (f *fakeBrokerClient) Version() (uint8, string, error) {
+func (f *fakeBrokerClient) VersionInfo() (proto.Reply, error) {
 	if f.oldProto {
-		return proto.Version - 1, "old", nil
+		return proto.Reply{ProtoVersion: proto.Version - 1, BrokerVersion: "old"}, nil
 	}
-	return proto.Version, "test", nil
+	return proto.Reply{ProtoVersion: proto.Version, BrokerVersion: "test", Capabilities: f.caps}, nil
 }
 func (f *fakeBrokerClient) SetDataLocation(windows.Handle) error { return f.dataErr }
-func (f *fakeBrokerClient) Start(proto.Request) (proto.Reply, error) {
+func (f *fakeBrokerClient) Start(req proto.Request) (proto.Reply, error) {
+	f.mu.Lock()
+	n := len(f.starts)
+	f.starts = append(f.starts, req)
+	f.mu.Unlock()
 	if f.startErr != nil {
 		return proto.Reply{}, f.startErr
+	}
+	var hash policy.Hash
+	if len(f.brokerHashes) > 0 {
+		hash = f.brokerHashes[min(n, len(f.brokerHashes)-1)]
+	}
+	if req.Features&proto.FeaturePolicy != 0 && req.PolicyHash != hash {
+		return proto.Reply{}, &broker.ReplyError{Code: proto.CodePolicyChanged}
 	}
 	if f.noSecret {
 		return proto.Reply{State: proto.StateRunning, VMID: [16]byte{1}}, nil
 	}
-	return proto.Reply{State: proto.StateRunning, VMID: [16]byte{1}, Secret: vmsecret.Secret{9}}, nil
+	return proto.Reply{State: proto.StateRunning, VMID: [16]byte{1}, Secret: vmsecret.Secret{9}, PolicyHash: hash}, nil
 }
 func (f *fakeBrokerClient) StatusSlot(uint8) (proto.Reply, error) {
 	f.mu.Lock()

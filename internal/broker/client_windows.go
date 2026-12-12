@@ -375,6 +375,11 @@ func (c *Client) Version() (uint8, string, error) {
 	return r.ProtoVersion, r.BrokerVersion, err
 }
 
+// VersionInfo returns the broker's version reply, with its capabilities.
+func (c *Client) VersionInfo() (proto.Reply, error) {
+	return c.Do(proto.Request{Op: proto.OpVersion})
+}
+
 // SetDataLocation hands the broker the directory handle h of this process (ADR 0004
 // rule 2). h must stay open until the call returns.
 func (c *Client) SetDataLocation(h windows.Handle) error {

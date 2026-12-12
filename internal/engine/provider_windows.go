@@ -11,6 +11,7 @@ import (
 
 	"github.com/Higangssh/hyperbutler/internal/guid"
 	"github.com/Higangssh/hyperbutler/internal/imageset"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/vm"
 	"github.com/Higangssh/hyperbutler/internal/vmsecret"
 	"github.com/Higangssh/hyperbutler/internal/vmtemplate"
@@ -30,6 +31,10 @@ type BootSpec struct {
 	// Slot is 0 for the Docker VM and 1..proto.MaxSlot for a sandbox session (ADR 0009),
 	// which boots the sandbox image and offers sbxd's ports.
 	Slot uint8
+	// Policy builds the machine's guest policy document (ADR 0013, phase 2): nil bytes
+	// for none. reload reads the machine again rather than returning the snapshot. Only
+	// the broker provider uses it, for the Docker VM; nil means no policy.
+	Policy func(reload bool) ([]byte, error)
 }
 
 // RuntimeInfo names a booted VM.
@@ -42,6 +47,14 @@ type RuntimeInfo struct {
 	// Secret is the VM's secret (ADR 0004 rule 6), which every hvsock connection to the
 	// guest begins with. Both providers make one per boot, the broker on its side.
 	Secret vmsecret.Secret
+	// PolicyDoc is the guest policy document the VM booted with, nil for none: the
+	// engine sends exactly these bytes on every control connection. PolicyHash is its
+	// hash, on the VM's kernel command line.
+	PolicyDoc  []byte
+	PolicyHash policy.Hash
+	// PolicyAdvisory is set when the machine has a policy the broker cannot enforce (it
+	// predates phase 2): the engine's own checks apply, as in phase 1.
+	PolicyAdvisory bool
 }
 
 // Pauser pauses and resumes a VM (the free-space guard's last resort).

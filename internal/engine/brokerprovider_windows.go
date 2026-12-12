@@ -16,6 +16,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/broker"
 	"github.com/Higangssh/hyperbutler/internal/broker/proto"
 	"github.com/Higangssh/hyperbutler/internal/guid"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/vmtemplate"
 )
 
@@ -46,9 +47,24 @@ type brokerProvider struct {
 	shared *SessionBroker
 }
 
+// capClient is a connected broker client with the capabilities its version reply
+// advertised.
+type capClient struct {
+	brokerClient
+	caps uint32
+}
+
+// capsOf returns the capabilities of the broker c is connected to (0 when unknown).
+func capsOf(c brokerClient) uint32 {
+	if cc, ok := c.(*capClient); ok {
+		return cc.caps
+	}
+	return 0
+}
+
 // brokerClient is what the provider needs of broker.Client (a fake in tests).
 type brokerClient interface {
-	Version() (uint8, string, error)
+	VersionInfo() (proto.Reply, error)
 	SetDataLocation(h windows.Handle) error
 	Start(req proto.Request) (proto.Reply, error)
 	StatusSlot(slot uint8) (proto.Reply, error)
@@ -113,6 +129,12 @@ func brokerError(err error) error {
 		return codeErr(CodeBrokerSquatted, err)
 	case broker.IsCode(err, proto.CodeUnsupportedVersion):
 		return codeErr(CodeBrokerOld, err)
+	case broker.IsCode(err, proto.CodePolicyInvalid):
+		return codeErr(CodePolicyInvalid, err)
+	case broker.IsCode(err, proto.CodePolicyChanged):
+		return codeErr(CodePolicyChanged, err)
+	case broker.IsCode(err, proto.CodePolicyTooLarge), broker.IsCode(err, proto.CodePolicyUnsupported):
+		return codeErr(CodePolicyUnenforceable, err)
 	case errors.As(err, &re):
 		return codeErr(CodeBrokerRefused, err)
 	}
@@ -140,7 +162,8 @@ func (p *brokerProvider) Boot(ctx context.Context, bs BootSpec) (_ Lease, _ Runt
 			_ = c.Close() // ends the lease: the broker terminates a VM it started
 		}
 	}()
-	r, err := c.Start(req)
+	var info RuntimeInfo
+	r, err := p.startWithPolicy(c, req, bs, &info)
 	if err != nil {
 		if broker.IsCode(err, proto.CodeDiskRejected) {
 			if de, ok := IsDataDirError(CheckBrokerDataDir(p.dataDir)); ok {
@@ -162,7 +185,55 @@ func (p *brokerProvider) Boot(ctx context.Context, bs BootSpec) (_ Lease, _ Runt
 	}
 	l := &brokerLease{c: c, slot: bs.Slot, log: p.log, gone: make(chan struct{}), soon: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{})}
 	go l.watch(poll)
-	return l, RuntimeInfo{RuntimeID: guid.FromArray(r.VMID), Secret: r.Secret}, nil
+	if r.PolicyHash != info.PolicyHash {
+		// The broker booted with another document than the one this engine would send:
+		// the guest would never start dockerd. A broker bug, or a forged reply.
+		return nil, RuntimeInfo{}, codeErr(CodePolicyChanged, errors.New("engine: the broker's VM has another policy hash than the one it was asked to boot with"))
+	}
+	info.RuntimeID, info.Secret = guid.FromArray(r.VMID), r.Secret
+	return l, info, nil
+}
+
+// startWithPolicy starts the VM with the machine's guest policy document (ADR 0013,
+// phase 2) when the broker enforces one: the request carries this engine's hash, which
+// the broker compares with its own before it boots anything. When the two reads
+// straddled a policy change, the policy is read again and the start tried once more.
+// A broker without CapPolicy1 gets a plain start; info.PolicyAdvisory then says the
+// machine's policy applies in this engine only.
+func (p *brokerProvider) startWithPolicy(c brokerClient, req proto.Request, bs BootSpec, info *RuntimeInfo) (proto.Reply, error) {
+	if bs.Slot != 0 || bs.Policy == nil {
+		return c.Start(req)
+	}
+	doc, err := bs.Policy(false)
+	if err != nil {
+		return proto.Reply{}, err
+	}
+	if capsOf(c)&proto.CapPolicy1 == 0 {
+		if doc != nil {
+			info.PolicyAdvisory = true
+			p.log.Warn("the HCS access broker predates enforced policy: the machine's policy applies in hyperbutler only, as advice; an administrator can update the broker")
+		}
+		return c.Start(req)
+	}
+	for try := 0; ; try++ {
+		req.Features |= proto.FeaturePolicy
+		req.PolicyHash = policy.Hash{}
+		if doc != nil {
+			req.PolicyHash = policy.HashOf(doc)
+		}
+		r, err := c.Start(req)
+		if try == 0 && broker.IsCode(err, proto.CodePolicyChanged) {
+			p.log.Info("the managed policy changed during the start; reading it again")
+			if doc, err = bs.Policy(true); err != nil {
+				return proto.Reply{}, err
+			}
+			continue
+		}
+		if err == nil {
+			info.PolicyDoc, info.PolicyHash = doc, req.PolicyHash
+		}
+		return r, err
+	}
 }
 
 // connect dials the broker, checks its protocol and gives it the data location.
@@ -178,7 +249,8 @@ func (p *brokerProvider) connect(ctx context.Context) (_ brokerClient, err error
 			_ = c.Close()
 		}
 	}()
-	pv, bv, err := c.Version()
+	vr, err := c.VersionInfo()
+	pv, bv := vr.ProtoVersion, vr.BrokerVersion
 	if err != nil {
 		return nil, brokerError(fmt.Errorf("engine: the HCS access broker on %s does not tell its version: %w", p.pipe, err))
 	}
@@ -201,7 +273,7 @@ func (p *brokerProvider) connect(ctx context.Context) (_ brokerClient, err error
 		}
 		return nil, brokerError(fmt.Errorf("engine: the broker refused the data directory %s: %w", p.dataDir, err))
 	}
-	return c, nil
+	return &capClient{brokerClient: c, caps: vr.Capabilities}, nil
 }
 
 // openDirHandle opens dir as a directory handle to pass to the broker.

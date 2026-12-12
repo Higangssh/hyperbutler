@@ -268,6 +268,10 @@ func Serve(opts ServeOptions) error {
 		Net: netCfg, ConsoleLog: console, Logger: log, Backend: opts.Backend,
 		DaemonConfig: dc,
 		Admit:        PolicyAdmit(pol),
+		GuestPolicy:  GuestPolicySource(pol),
+		OnPolicy: func(mode string) {
+			pub.update(func(s *State) { s.PolicyMode = mode })
+		},
 		OnGrant: func(_ string, rid guid.GUID) {
 			predicted = strings.ToLower(rid.String())
 			pub.update(func(s *State) { s.RecordRuntimeID(predicted) })
