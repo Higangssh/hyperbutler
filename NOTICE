@@ -9,7 +9,7 @@ and license.
 - internal/netstack/stack.go: the TCP and UDP forwarders (a gVisor tcp/udp.Forwarder
   whose handler dials the destination with a host socket and proxies the bytes) and
   the use of gvisor-tap-vsock's tap.LinkEndpoint in a promiscuous, spoofing gVisor stack
-  follow gvisor-tap-vsock v0.9.0 (pkg/virtualnetwork, pkg/services/forwarder),
+  follow gvisor-tap-vsock v0.9.1 (pkg/virtualnetwork, pkg/services/forwarder),
   https://github.com/containers/gvisor-tap-vsock, Apache License 2.0, Copyright The
   gvisor-tap-vsock Authors. The code was written for hyperbutler; no file was copied.
 - internal/netstack/frame: the 4-byte big-endian length prefix is gvisor-tap-vsock's
@@ -23,7 +23,7 @@ and license.
 
 Third-party Go modules linked into hyperbutler binaries:
 
-- golang.org/x/sys v0.49.0
+- golang.org/x/sys v0.51.0
   https://cs.opensource.google/go/x/sys
   BSD 3-Clause License, Copyright 2009 The Go Authors.
   Used by internal/winipc (named pipes and AF_HYPERV sockets, overlapped I/O) and
@@ -44,7 +44,7 @@ Shipped next to hyperbutler.exe for the window (hyperbutler gui, ADR 0008):
 
 The user-mode guest network (internal/netstack, ADR 0006) links these into hyperbutler.exe:
 
-- github.com/containers/gvisor-tap-vsock v0.9.0
+- github.com/containers/gvisor-tap-vsock v0.9.1
   https://github.com/containers/gvisor-tap-vsock
   Apache License 2.0, Copyright The gvisor-tap-vsock Authors.
   pkg/tap (the gateway link endpoint) only.
@@ -54,7 +54,7 @@ The user-mode guest network (internal/netstack, ADR 0006) links these into hyper
   Apache License 2.0, Copyright The gVisor Authors.
   The TCP/IP stack (pkg/tcpip) and its buffer and sync packages.
 
-- github.com/miekg/dns v1.1.73
+- github.com/miekg/dns v1.1.74
   https://github.com/miekg/dns
   BSD 3-Clause License, Copyright (c) 2009 The Go Authors, extensions Copyright (c)
   2011 Miek Gieben. DNS message parsing and packing for the guest DNS forwarder.
@@ -78,7 +78,7 @@ The user-mode guest network (internal/netstack, ADR 0006) links these into hyper
 
 The MCP server (hyperbutler mcp, internal/mcpserver) links these into hyperbutler.exe:
 
-- github.com/modelcontextprotocol/go-sdk v1.8.0
+- github.com/modelcontextprotocol/go-sdk v1.9.0
   https://github.com/modelcontextprotocol/go-sdk
   Apache License 2.0 and MIT License (the project is moving from MIT to Apache-2.0),
   Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
@@ -96,7 +96,7 @@ The MCP server (hyperbutler mcp, internal/mcpserver) links these into hyperbutle
   https://github.com/yosida95/uritemplate
   BSD 3-Clause License, Copyright (C) 2016, Kohei YOSHIDA. Imported by the MCP SDK.
 
-- golang.org/x/oauth2 v0.35.0 and golang.org/x/sync v0.23.0
+- golang.org/x/oauth2 v0.35.0 and golang.org/x/sync v0.25.0
   https://cs.opensource.google/go/x/oauth2, https://cs.opensource.google/go/x/sync
   BSD 3-Clause License, Copyright 2009 The Go Authors. Imported by the MCP SDK; hyperbutler
   makes no OAuth requests (the server speaks over stdio only).
