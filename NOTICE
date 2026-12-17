@@ -9,7 +9,7 @@ and license.
 - internal/netstack/stack.go: the TCP and UDP forwarders (a gVisor tcp/udp.Forwarder
   whose handler dials the destination with a host socket and proxies the bytes) and
   the use of gvisor-tap-vsock's tap.LinkEndpoint in a promiscuous, spoofing gVisor stack
-  follow gvisor-tap-vsock v0.9.1 (pkg/virtualnetwork, pkg/services/forwarder),
+  follow gvisor-tap-vsock v0.9.0 (pkg/virtualnetwork, pkg/services/forwarder),
   https://github.com/containers/gvisor-tap-vsock, Apache License 2.0, Copyright The
   gvisor-tap-vsock Authors. The code was written for hyperbutler; no file was copied.
 - internal/netstack/frame: the 4-byte big-endian length prefix is gvisor-tap-vsock's
