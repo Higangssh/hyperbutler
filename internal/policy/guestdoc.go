@@ -81,7 +81,7 @@ func (p *Policy) NeedsRoots() bool {
 		return false
 	}
 	m := p.Mandatory
-	return m.RegistryAllowList.Set && !(m.ImportWindowsCA.Set && !m.ImportWindowsCA.V)
+	return m.RegistryAllowList.Set && (!m.ImportWindowsCA.Set || m.ImportWindowsCA.V)
 }
 
 // GuestDoc returns the document for p's mandatory values, or nil when they set nothing

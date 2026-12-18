@@ -55,6 +55,7 @@ func newGuestPolicy(cmdline string, cmdErr error, path string, installed func())
 		p.enforced, p.want = true, h
 	}
 	if p.enforced && !p.want.IsZero() {
+		//nolint:gosec // G304: path is hyperbutlerd's own file under /run/hyperbutler
 		if b, err := os.ReadFile(path); err == nil && policy.HashOf(b) == p.want {
 			p.done = true
 			logf("policy: the installed document has the command line's hash")

@@ -172,3 +172,30 @@ func TestDaemonConfigWaitsForPolicy(t *testing.T) {
 		t.Fatalf("dockerd after the document: gen %d running %v", f.gen, f.running)
 	}
 }
+
+func TestCmdline(t *testing.T) {
+	for _, c := range []struct {
+		cmd  string
+		want bool
+	}{
+		{"console=hvc0 hyperbutler.daemoncfg=1", true},
+		{"hyperbutler.daemoncfg=1\n", true},
+		{"hyperbutler.daemoncfg=10", false},
+		{"xhyperbutler.daemoncfg=1", false},
+		{"", false},
+	} {
+		if got := cmdlineHas(c.cmd, "hyperbutler.daemoncfg=1"); got != c.want {
+			t.Errorf("%q: %v", c.cmd, got)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "cmdline")
+	if err := os.WriteFile(path, []byte("a b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readCmdline(path); err != nil || got != "a b\n" {
+		t.Fatalf("%q, %v", got, err)
+	}
+	if _, err := readCmdline(path + ".missing"); err == nil {
+		t.Fatal("a missing command line read without an error")
+	}
+}

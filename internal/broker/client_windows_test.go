@@ -132,7 +132,10 @@ func TestClientCapabilities(t *testing.T) {
 func scriptedShared(t *testing.T, afterOpen func(n int) []byte) (string, *atomic.Int32) {
 	t.Helper()
 	name := testPipeName(t)
-	ln, err := winipc.ListenPipe(name, nil)
+	// Owned by this user, as a broker run by the same user is: the default owner of an
+	// elevated process's pipe is Administrators, which the client rejects.
+	me := currentSID(t)
+	ln, err := winipc.ListenPipe(name, &winipc.PipeConfig{SecurityDescriptor: PipeSDDL(me, me)})
 	if err != nil {
 		t.Fatal(err)
 	}
