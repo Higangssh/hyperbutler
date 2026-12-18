@@ -4,10 +4,14 @@ package broker
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,7 +33,9 @@ import (
 //   - once the document with the command line's hash is sent, dockerd starts.
 //
 // It needs a guest image built from this tree (HYPERBUTLER_TEST_IMAGE_DIR), HCS access
-// and HYPERBUTLER_TEST_BROKER_HCS=1, as TestHCSBackendBoots does.
+// and HYPERBUTLER_TEST_BROKER_HCS=1, as TestHCSBackendBoots does. It passed on Windows
+// 11 Home (build 26300) with the guest-image artifact of CI for the same commit, as a
+// member of Hyper-V Administrators: dockerd answered 2.5 s after the document.
 func TestHCSPolicyGate(t *testing.T) {
 	imageDir := os.Getenv("HYPERBUTLER_TEST_IMAGE_DIR")
 	if os.Getenv("HYPERBUTLER_TEST_BROKER_HCS") != "1" || imageDir == "" {
@@ -48,7 +54,12 @@ func TestHCSPolicyGate(t *testing.T) {
 	if err := vm.CreateSparseVHDX(filepath.Join(dir, DataDiskName), 64<<30); err != nil {
 		t.Fatal(err)
 	}
-	be, err := NewHCSBackend(HCSConfig{StateDir: t.TempDir(), AllowUnpinned: true, Logf: t.Logf, imageDir: imageDir})
+	// HYPERBUTLER_TEST_BROKER_CONSOLE=1 adds a console, logged when the test fails.
+	var console string
+	if os.Getenv("HYPERBUTLER_TEST_BROKER_CONSOLE") == "1" {
+		console = fmt.Sprintf(`\\.\pipe\hyperbutler-broker-policy-test-%d-com1`, os.Getpid())
+	}
+	be, err := NewHCSBackend(HCSConfig{StateDir: t.TempDir(), AllowUnpinned: true, Logf: t.Logf, imageDir: imageDir, consolePipe: console})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +75,23 @@ func TestHCSPolicyGate(t *testing.T) {
 		t.Fatalf("status %+v", st)
 	}
 	vmid := guid.FromArray(st.ID)
+	if console != "" {
+		var mu sync.Mutex
+		var con bytes.Buffer
+		if c, err := dialConsole(console); err == nil {
+			go func() { _, _ = io.Copy(lockedWriter{&mu, &con}, c) }()
+			defer c.Close()
+			defer func() {
+				if t.Failed() {
+					mu.Lock()
+					t.Logf("guest console:\n%s", con.Bytes())
+					mu.Unlock()
+				}
+			}()
+		} else {
+			t.Logf("no console: %v", err)
+		}
+	}
 
 	// The control channel: a budget (or hyperbutlerd reserves the disk), daemon.json
 	// ("none"), and no policy document yet. latest is the newest connection: the
@@ -87,11 +115,25 @@ func TestHCSPolicyGate(t *testing.T) {
 			}
 		},
 	}
-	sup.SetBudget(spaceguard.Budget{Unlimited: true})
 	sctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { _ = sup.Run(sctx); close(done) }()
-	defer func() { cancel(); <-done }()
+	// The guest's free-space guard takes a budget that is not renewed within 30 s as
+	// stale and reserves the disk (dockerd then fails with ENOSPC), so the budget is
+	// sent again every few seconds, as the engine's host guard does.
+	budgetDone := make(chan struct{})
+	go func() {
+		defer close(budgetDone)
+		for {
+			sup.SetBudget(spaceguard.Budget{Unlimited: true})
+			select {
+			case <-sctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}()
+	defer func() { cancel(); <-done; <-budgetDone }()
 
 	select {
 	case <-connected:
@@ -143,4 +185,15 @@ func pingWithin(t *testing.T, target transport.HvsockTarget, d time.Duration) bo
 		_ = conn.Close()
 	}
 	return false
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
