@@ -121,6 +121,16 @@ func FuzzNoOpen(f *testing.F) {
 			}
 		}
 		s.Close()
+		// A sweep that the timer started closes its files after it took them out of the
+		// cache and released s.mu, so the last closes can come just after Close returns.
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			fs.imu.Lock()
+			done := fs.opens == fs.closes
+			fs.imu.Unlock()
+			if done {
+				break
+			}
+		}
 		fs.imu.Lock()
 		defer fs.imu.Unlock()
 		if fs.misuse != 0 {
