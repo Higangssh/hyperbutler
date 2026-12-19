@@ -1,7 +1,6 @@
 package daemoncfg
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -111,17 +110,17 @@ func WithDefault(b []byte, key string, value json.RawMessage) ([]byte, error) {
 	return out, nil
 }
 
-// sameList reports whether a and b are the same JSON list of strings. null is not a
-// list: dockerd would take it for an unset key.
+// sameList reports whether a and b are the same JSON list of strings. null is neither a
+// list (dockerd would take it for an unset key) nor a string.
 func sameList(a, b json.RawMessage) bool {
-	var x, y []string
+	var x, y []*string
 	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil || x == nil || y == nil || len(x) != len(y) {
 		return false
 	}
 	for i := range x {
-		if x[i] != y[i] {
+		if x[i] == nil || y[i] == nil || *x[i] != *y[i] {
 			return false
 		}
 	}
-	return !bytes.Contains(a, []byte("null"))
+	return true
 }

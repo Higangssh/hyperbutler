@@ -23,7 +23,7 @@ import (
 var blobHosts = map[string][]string{
 	dockerHub: {
 		"registry-1.docker.io", "index.docker.io", "registry.hub.docker.com", "auth.docker.io",
-		"hub.docker.com", "production.cloudfront.docker.com", "production.cloudflare.docker.com",
+		"production.cloudfront.docker.com", "production.cloudflare.docker.com",
 	},
 	"ghcr.io":                    {"pkg-containers.githubusercontent.com"},
 	"quay.io":                    quayCDN,

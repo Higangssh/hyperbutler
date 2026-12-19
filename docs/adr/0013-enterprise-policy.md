@@ -251,8 +251,9 @@ rather than fail mid-copy); its volumes go through the API like any client's.
     dockerd forwards the queries of containers on user networks.
   - It fails closed. The init starts dockerd only inside the cgroup, and the VM powers off
     if the gate cannot start or stops serving.
-  - Remote log drivers (`fluentd`, `syslog` and the like) connect from dockerd, so under an
-    allow-list they reach only listed hosts, if any.
+  - Remote log drivers that use TCP (`fluentd`, `syslog+tcp`) connect from dockerd, not
+    through its proxy, so under an allow-list they reach nothing outside the VM. UDP is
+    not limited: registries do not use it.
   - It handles CONNECT and absolute-URI GET (plain-HTTP insecure registries). It chains to
     the policy's corporate proxy, including that proxy's authentication.
   - **Hosts.** Registries redirect blob downloads to CDNs, so a list of hostnames alone would
@@ -436,7 +437,9 @@ before implementation; see "Review of the wire interface" below.
   would need signature policy, which is the trend scan's candidate 7.
 - **Builders and tools that run their own pulls in privileged containers:** `buildx` with
   the docker-container driver, kind, and Docker-in-Docker.
-- **Any container with root in the guest,** for example `--privileged`, which can undo the
+- **Any container with root in the guest.** `--privileged` is one way. Others are
+  `--network=host` with `NET_ADMIN`, `--pid=host`, a bind mount of a guest path such as
+  `/run`, and a `runtimes` entry in `daemon.json`, which runs a command as root. Each can undo the
   gate. Option 3 is the answer, in its own ADR.
 - **An unpinned image.** The guest's refusal to start dockerd without the document is
   code in the image, so the broker's image pin is part of the enforcement. A broker run

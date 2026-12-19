@@ -7,7 +7,9 @@ certificates dockerd uses, and a few switches.
 
 > **What holds (ADR 0013).** The registry allow-list, and the mirrors, insecure
 > registries and CA certificates dockerd uses with it, are enforced inside the VM,
-> which the broker service starts and the user cannot change. The other policies,
+> whatever the user changes in hyperbutler's files and settings on Windows. Docker
+> itself can give a container root in the VM, and a user who sets out to do that can
+> undo them. The other policies,
 > `BlockImageLoad` among them, are applied by the program the user runs: they keep
 > honest users on the approved path, and do **not** stop a user who means to get
 > around them. See [What is enforced](#what-is-enforced).
@@ -71,6 +73,7 @@ and the `RUN` steps of a build, are not limited.
   `registry.k8s.io` needs `*.pkg.dev` and `cdn.registry.k8s.io`; anyone can publish on
   `pkg.dev`, so hyperbutler does not add it for you. The error of a refused pull names the
   host that is missing.
+- **Insecure registries** must be in the allow-list as well. Mirrors need not be.
 - **Mirrors and insecure registries** are only the ones `RegistryMirrors` and
   `InsecureRegistries` set. A CIDR in `InsecureRegistries` covers registries named by IP
   address, not by host name.
@@ -79,15 +82,16 @@ and the `RUN` steps of a build, are not limited.
   Push the CA of an internal registry or of a TLS-inspecting proxy to the computer's
   *Trusted Root Certification Authorities* with Group Policy. With `ImportWindowsCA` set
   to 0 only the standard roots count.
-- **Remote log drivers** such as `fluentd` and `syslog` connect from dockerd, so they
-  work only with listed hosts.
+- **Remote log drivers** that use TCP, such as `fluentd`, connect from dockerd, so they
+  do not work with a server outside the VM.
 
 ### daemon.json
 
 While `RegistryMirrors`, `InsecureRegistries` or `RegistryAllowList` is set, a user's own `daemon.json`
 that sets `registry-mirrors` or `insecure-registries` otherwise is set aside **whole** (its other settings too) until the user
 removes the key; `hyperbutler config daemon validate` names it. If dockerd refuses
-the policy's own values, it runs without them and `hyperbutler doctor` warns.
+the policy's own values, it runs without them and `hyperbutler doctor` warns; with an
+allow-list, the engine does not start instead.
 
 ### Values that do not parse
 
@@ -113,8 +117,8 @@ VM does not enforce, for example with an older broker service.
 |---|---|
 | A user who uses `docker` and hyperbutler normally | The policy holds: pulls from other registries, `docker load`, held settings and the sandbox are refused with a message naming the policy. |
 | Any user running `docker build` | `FROM` and `ADD <url>` reach only allowed registries and hosts. What a `RUN` step downloads, a tarball in the build context and `docker commit` can still make an image: the allow-list controls registries, not where image content comes from. |
-| A user who edits hyperbutler's files (settings, the engine's state) or sends Docker API requests to the guest another way | The allow-list holds. `BlockImageLoad`, the proxy values without an allow-list, `DisableSandbox` and `DisableUpdateCheck` can be got around. |
-| A user who runs a privileged container | Can get around it: such a container is root in the VM. |
+| A user who edits hyperbutler's files (settings, the engine's state), or pulls through another Docker client | The allow-list holds, except for `runtimes` in `daemon.json` (next row). `BlockImageLoad`, the proxy values without an allow-list, `DisableSandbox` and `DisableUpdateCheck` can be got around. |
+| A user who gets root in the VM on purpose | Can get around it. Docker allows this in several ways: `--privileged`, added capabilities with `--network=host`, `--pid=host`, a bind mount of the VM's own folders (such as `-v /run:/x`), or a custom runtime in `daemon.json`. |
 | A member of Hyper-V Administrators | Can run any VM without hyperbutler. `hyperbutler doctor` warns about this when a mandatory policy is set. Remove users from the group (the installer's broker service does not need it). |
 | An administrator of the PC | Can change the policy itself. Out of scope. |
 

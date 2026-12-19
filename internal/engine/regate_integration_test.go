@@ -37,17 +37,26 @@ import (
 // user's: only the guest enforces.
 //
 // It needs a guest image built from this tree (HYPERBUTLER_TEST_IMAGE_DIR), HCS access,
-// a docker CLI on PATH and the internet.
+// a docker CLI on PATH and the internet. Last run on Windows 11 Home 26300.
 func TestHCSRegistryGate(t *testing.T) {
 	image := os.Getenv("HYPERBUTLER_TEST_IMAGE_DIR")
 	if os.Getenv("HYPERBUTLER_TEST_HCS") != "1" || image == "" {
 		t.Skip("set HYPERBUTLER_TEST_HCS=1 and HYPERBUTLER_TEST_IMAGE_DIR to boot a VM")
 	}
-	allow := []string{"docker.io", "ghcr.io", "quay.io", "mcr.microsoft.com", "public.ecr.aws", spoofed}
+	allow := []string{"docker.io", "ghcr.io", "quay.io", "mcr.microsoft.com", "public.ecr.aws", spoofed, "localhost:5001"}
 	// Any insecure registry makes dockerd look every registry's name up (see spoofed).
 	insecure := []string{"10.99.0.0/16"}
 	doc, err := (&policy.GuestDoc{Allow: &allow, Insecure: &insecure}).Encode()
 	if err != nil {
+		t.Fatal(err)
+	}
+	cert, key := selfSigned(t, spoofed)
+	b, err := base64.StdEncoding.DecodeString(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userCA := string(b)
+	if err := (&dockerenv.Doc{CACerts: userCA}).Validate(); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -62,8 +71,11 @@ func TestHCSRegistryGate(t *testing.T) {
 	p.Mandatory.RegistryAllowList = policy.List{Set: true, V: allow}
 	p.Mandatory.InsecureRegistries = policy.List{Set: true, V: insecure}
 	dc := &DaemonConfig{Layout: l, GuestSubnet: netstack.DefaultSubnet, Log: log, Policy: DaemonPolicy(p),
-		// NO_PROXY=*: the guest must not give it to dockerd.
-		Env: func() (*dockerenv.Doc, EnvState) { return &dockerenv.Doc{NoProxy: "*"}, EnvState{} }}
+		// The guest must give dockerd neither: NO_PROXY=*, and a CA of the user's, here the
+		// spoofed registry's certificate itself.
+		Env: func() (*dockerenv.Doc, EnvState) {
+			return &dockerenv.Doc{NoProxy: "*", CACerts: userCA}, EnvState{}
+		}}
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, ended := make(chan struct{}), make(chan error, 1)
 	go func() {
@@ -146,15 +158,17 @@ func TestHCSRegistryGate(t *testing.T) {
 
 	// Registries inside the guest: through docker-proxy on localhost, which Go's HTTP
 	// clients never proxy, and on a container's own address.
-	ok("registry", "", "run", "-d", "--name", "reg", "-p", "5000:5000", "registry:2")
+	ok("registry", "", "run", "-d", "--name", "reg", "-p", "5000:5000", "-p", "5001:5000", "registry:2")
 	ip := ok("registry address", "", "inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}", "reg")
 	ok("the registry answers", "", "run", "--rm", "--network=host", "alpine:3.20", "wget", "-qO-", "http://127.0.0.1:5000/v2/")
 	refused("localhost registry", "connection refused", "", "pull", "localhost:5000/x")
+	ok("tag", "", "tag", "alpine:3.20", "localhost:5001/x")
+	ok("push to an allowed localhost registry", "", "push", "-q", "localhost:5001/x")
+	ok("pull from an allowed localhost registry", "", "pull", "-q", "localhost:5001/x")
 	refused("container registry", named, "", "pull", ip+":5000/x")
 
 	// An allowed name whose DNS answer is 127.0.0.1, and a registry there with a
-	// certificate nobody signed: dockerd must check the certificate.
-	cert, key := selfSigned(t, spoofed)
+	// certificate only the user trusts: dockerd must check it, and not trust it.
 	ok("TLS registry", "", "run", "-d", "--name", "tls", "-p", "443:5000", "-e", "C="+cert, "-e", "K="+key,
 		"-e", "REGISTRY_HTTP_TLS_CERTIFICATE=/c.pem", "-e", "REGISTRY_HTTP_TLS_KEY=/k.pem", "--entrypoint", "sh", "registry:2",
 		"-c", `echo "$C" | base64 -d >/c.pem; echo "$K" | base64 -d >/k.pem; exec registry serve /etc/docker/registry/config.yml`)

@@ -38,6 +38,7 @@ func TestLocksDaemonJSON(t *testing.T) {
 		{"an insecure registry more", gated, `{"insecure-registries":["reg.corp:5000","evil"]}`, ""},
 		{"null", gated, `{"insecure-registries":null}`, ""},
 		{"null in a list", gated, `{"insecure-registries":["reg.corp:5000",null]}`, ""},
+		{"null in a name", &locks{doc: &policy.GuestDoc{Mirrors: strs("https://nullmirror.corp")}}, `{"registry-mirrors":["https://nullmirror.corp"]}`, `{"registry-mirrors":["https://nullmirror.corp"]}`},
 		{"twice", gated, `{"registry-mirrors":[],"registry-mirrors":["https://evil"]}`, ""},
 		{"proxies", gated, `{"proxies":{"no-proxy":"*"}}`, ""},
 		{"proxies, folded", gated, `{"PROXIES":{"no-proxy":"*"}}`, ""},

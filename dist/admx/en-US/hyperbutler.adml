@@ -16,15 +16,15 @@ Enabled with no entries is an error: hyperbutler does not start. Disabled or not
 
 While it is enabled, dockerd uses only the mirrors and insecure registries set by policy, and trusts only the standard CA certificates and those of the computer's certificate store. Other registries than the well-known ones need their download hosts listed too.
 
-Enforced in the VM by the hyperbutler broker service. A member of Hyper-V Administrators, or a user who runs privileged containers, can still get around it. See docs/policy.md for what is and is not enforced.</string>
+Enforced in the VM by the hyperbutler broker service. A member of Hyper-V Administrators, or a user who gives a container root in the VM (--privileged and similar options), can still get around it. See docs/policy.md for what is and is not enforced.</string>
     <string id="RegistryMirrors">Registry mirrors</string>
     <string id="RegistryMirrors_Help">The pull-through mirrors dockerd uses for Docker Hub (daemon.json registry-mirrors). One URL per line, https://mirror.corp.example. Users cannot set registry-mirrors in their own daemon.json while this is enabled: a daemon.json that does is set aside whole until they remove the key. Enabled with no entries: no mirrors.
 
-Enforced in the VM by the hyperbutler broker service. A member of Hyper-V Administrators, or a user who runs privileged containers, can still get around it. See docs/policy.md for what is and is not enforced.</string>
+Enforced in the VM by the hyperbutler broker service. A member of Hyper-V Administrators, or a user who gives a container root in the VM (--privileged and similar options), can still get around it. See docs/policy.md for what is and is not enforced.</string>
     <string id="InsecureRegistries">Insecure registries</string>
     <string id="InsecureRegistries_Help">The registries dockerd reaches without TLS verification (daemon.json insecure-registries). One host:port or CIDR per line. Users cannot set insecure-registries in their own daemon.json while this is enabled: a daemon.json that does is set aside whole until they remove the key. Enabled with no entries: none.
 
-Enforced in the VM by the hyperbutler broker service. A member of Hyper-V Administrators, or a user who runs privileged containers, can still get around it. See docs/policy.md for what is and is not enforced.</string>
+Enforced in the VM by the hyperbutler broker service. A member of Hyper-V Administrators, or a user who gives a container root in the VM (--privileged and similar options), can still get around it. See docs/policy.md for what is and is not enforced.</string>
     <string id="ProxyHttp">HTTP proxy</string>
     <string id="ProxyHttp_Help">The proxy dockerd uses for http:// URLs (hyperbutler's proxy.http setting), for example http://proxy.corp.example:3128. An empty value means no proxy. As a mandatory policy users cannot change it; as a recommended policy it is the value while the user sets none.
 
