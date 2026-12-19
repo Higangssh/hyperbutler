@@ -51,6 +51,17 @@ func TestPolicyChecks(t *testing.T) {
 	if len(cs) != 1 || cs[0].Status != doctorInfo || !strings.Contains(cs[0].Summary, "the VM enforces BlockImageLoad;") {
 		t.Errorf("%+v", cs)
 	}
+	// The broker enforces DisableSandbox, alone and beside what the VM enforces.
+	sandbox := &policy.Policy{Mandatory: policy.Values{DisableSandbox: policy.Bool{Set: true, V: true}}}
+	cs = policyChecks(sandbox, false, nil)
+	if len(cs) != 1 || !strings.Contains(cs[0].Summary, ". the broker service enforces DisableSandbox; hyperbutler applies any others itself") {
+		t.Errorf("%+v", cs)
+	}
+	sandbox.Mandatory.BlockImageLoad = policy.Bool{Set: true, V: true}
+	cs = policyChecks(sandbox, false, nil)
+	if len(cs) != 1 || !strings.Contains(cs[0].Summary, "the VM enforces BlockImageLoad; the broker service enforces DisableSandbox;") {
+		t.Errorf("%+v", cs)
+	}
 	// With an allow-list the VM enforces, and the user's own CA certificates are out.
 	gated := &policy.Policy{Mandatory: policy.Values{RegistryAllowList: policy.List{Set: true, V: []string{"docker.io"}}}}
 	cs = policyChecks(gated, false, nil)

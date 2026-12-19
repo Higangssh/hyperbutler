@@ -15,7 +15,8 @@ import (
 var machinePolicy = sync.OnceValue(policy.Load)
 
 // policyRefuses returns the error for a command the mandatory policy turns off, or nil.
-// These switches are advisory (phase 1): the Docker API stays open to the user.
+// The refusal here is for a clear message; docs/policy.md says what holds against a user
+// who goes around this program.
 func policyRefuses(what, name string, on bool) error {
 	if !on {
 		return nil
@@ -70,8 +71,15 @@ func policyChecks(p *policy.Policy, member bool, st *engine.State) []DoctorCheck
 		if p.Mandatory.BlockImageLoad.V {
 			vm = append(vm, "BlockImageLoad")
 		}
+		var enforced []string
 		if len(vm) > 0 {
-			how = "the VM enforces " + strings.Join(vm, ", and ") + "; hyperbutler applies the rest itself (docs/policy.md)"
+			enforced = append(enforced, "the VM enforces "+strings.Join(vm, ", and "))
+		}
+		if p.Mandatory.DisableSandbox.V {
+			enforced = append(enforced, "the broker service enforces DisableSandbox")
+		}
+		if len(enforced) > 0 {
+			how = strings.Join(enforced, "; ") + "; hyperbutler applies any others itself (docs/policy.md)"
 		}
 		out = append(out, DoctorCheck{ID: "policy", Status: doctorInfo,
 			Summary: fmt.Sprintf(`managed policy in force (HKLM\%s): %s. %s`,
