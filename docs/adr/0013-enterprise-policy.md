@@ -273,8 +273,9 @@ rather than fail mid-copy); its volumes go through the API like any client's.
     not see a container that has the Docker socket mounted. dockerd asks its plugin after
     its own parsing and routing, whoever sent the request.
   - It fails closed. The policy puts the plugin first in `daemon.json`, before any of the
-    user's. dockerd does not start without it, refuses every request while it does not
-    answer, and the VM powers off if it stops serving. A request it cannot read is refused.
+    user's. dockerd does not start without it. While `hyperbutlerd` restarts, API requests
+    wait, and fail after about 30 seconds. The VM powers off if the plugin stops serving. A
+    request it cannot read is refused.
   - dockerd looks a plugin up among the installed ones (`docker plugin`) first, so the name
     has upper-case letters, which theirs cannot have.
   - **A known gap.** dockerd reads a form in the body of `/images/create` before the query,
@@ -282,6 +283,11 @@ rather than fail mid-copy); its volumes go through the API like any client's.
     the last of several `Content-Type` headers and reads the first, so a client written for
     it can still import from a URL. `FROM scratch` with `ADD rootfs.tar /` gives the same
     with no tricks (see "What it does not stop").
+  - **What it costs.** Every API request now depends on `hyperbutlerd`, and dockerd sets no
+    time limit on its answer, so the plugin's handler takes no locks and does no I/O.
+    dockerd refuses JSON bodies over 4 MiB while any authorization plugin is set. The plugin
+    uses dockerd's older, non-managed kind; if moby drops it, dockerd will not start, and the
+    check needs another home at that version bump.
   - `docker buildx build --load` with a container builder uses the same endpoint and stops
     working, which the docs say.
 - **Sandbox.** With `DisableSandbox` set, the broker refuses sandbox VMs.

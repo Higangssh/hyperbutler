@@ -4,6 +4,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -80,6 +81,21 @@ func TestHCSBlockImageLoad(t *testing.T) {
 	ok("cp", "", "cp", "c1:/etc/passwd", filepath.Join(t.TempDir(), "passwd"))
 	ok("stats", "", "stats", "--no-stream", "c1")
 	ok("build", "FROM alpine:3.20\nRUN seq 100000 >/x\n", "build", "-q", "--no-cache", "-t", "b", "-")
+	ok("buildx --load", "FROM alpine:3.20\nRUN true\n", "buildx", "build", "-q", "--load", "-t", "b2", "-")
+	ok("the loaded image", "", "run", "--rm", "b2", "true")
+	// More than the 64 KiB dockerd keeps of an answer, and a request near its 4 MiB limit.
+	envs := filepath.Join(t.TempDir(), "env")
+	var env strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&env, "K%d=%s\n", i, strings.Repeat("x", 1000))
+	}
+	if err := os.WriteFile(envs, []byte(env.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ok("a large request", "", "create", "--name", "big", "--env-file", envs, "alpine:3.20")
+	if out := ok("a large answer", "", "inspect", "big"); len(out) < 3_000_000 {
+		t.Errorf("inspect: %d bytes", len(out))
+	}
 	if err := firstLogLine(hc, 5*time.Second); err != nil {
 		t.Errorf("logs -f: %v", err)
 	}

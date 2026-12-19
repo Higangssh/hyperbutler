@@ -111,8 +111,9 @@ func WithDefault(b []byte, key string, value json.RawMessage) ([]byte, error) {
 }
 
 // WithFirst returns the daemon.json b (nil: none) with the string first at the head of
-// the list key, before what b has there. b must have passed Check, so it has key at most
-// once. Other keys keep their values, not their order.
+// the list key, before what b has there; a b that has it there already is returned as it
+// is. b must have passed Check, so it has key at most once. Other keys keep their values,
+// not their order.
 func WithFirst(b []byte, key, first string) ([]byte, error) {
 	top := map[string]json.RawMessage{}
 	if b != nil {
@@ -131,6 +132,9 @@ func WithFirst(b []byte, key, first string) ([]byte, error) {
 		if err := json.Unmarshal(v, &list); err != nil {
 			return nil, &Error{Key: name, Msg: fmt.Sprintf("daemon.json: %q is not a list of strings", name)}
 		}
+	}
+	if len(list) > 0 && list[0] == first {
+		return b, nil
 	}
 	v, err := json.Marshal(append([]string{first}, list...))
 	if err != nil {

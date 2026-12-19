@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -40,9 +41,9 @@ func listenAuthz(sock string) (net.Listener, error) {
 // authzRequest is the part of dockerd's question that decides the answer. RequestURI is
 // the request line's, as dockerd's HTTP server got it.
 type authzRequest struct {
-	RequestMethod  string
-	RequestURI     string
-	RequestHeaders map[string]string
+	RequestMethod  string            `json:"RequestMethod"`
+	RequestURI     string            `json:"RequestUri"`
+	RequestHeaders map[string]string `json:"RequestHeaders"`
 }
 
 type authzResponse struct {
@@ -73,8 +74,10 @@ func authzHandler() http.Handler {
 		}
 		reply(w, authzResponse{Allow: true})
 	})
-	// What dockerd answers is not limited.
-	mux.HandleFunc("POST /AuthZPlugin.AuthZRes", func(w http.ResponseWriter, _ *http.Request) {
+	// What dockerd answers is not limited. The answer comes with it, so it is read to its
+	// end: the connection stays usable.
+	mux.HandleFunc("POST /AuthZPlugin.AuthZRes", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
 		reply(w, authzResponse{Allow: true})
 	})
 	return mux
@@ -105,7 +108,8 @@ func admitAPI(method, uri string, headers map[string]string) error {
 		// body goes before the query. No client sends one, and dockerd does not show it
 		// to a plugin. (It shows the last of several Content-Type headers but reads the
 		// first, so a client made for it can hide a form and import from a URL. That
-		// gives no more than "FROM scratch" with "ADD rootfs.tar /" does; docs/policy.md.)
+		// gives no more than "FROM scratch" with "ADD rootfs.tar /" does. ADR 0013 and
+		// docs/policy.md say so.)
 		for k, v := range headers {
 			if !strings.EqualFold(k, "Content-Type") {
 				continue

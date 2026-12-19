@@ -42,7 +42,7 @@ Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who
 
 Phase 1 note: hyperbutler applies this policy itself. It is advisory: a user who edits hyperbutler's files, runs another Docker client against the engine, or is a member of Hyper-V Administrators can get around it. See docs/policy.md for what is and is not enforced.</string>
     <string id="BlockImageLoad">Block image load and import</string>
-    <string id="BlockImageLoad_Help">Enabled: docker load and docker import are refused, so images come only from registries (with Allowed image registries). This also turns off copying images from Docker Desktop (hyperbutler import), which uses docker load, and docker buildx build --load.
+    <string id="BlockImageLoad_Help">Enabled: docker load and docker import are refused, so images come only from registries (with Allowed image registries). This also turns off copying images from Docker Desktop (hyperbutler import), which uses docker load, and docker buildx build --load with a container builder.
 
 This is enforced inside hyperbutler's VM, also for containers that have the Docker socket. It controls load and import, not where image content comes from: docker build can still make an image from a file. A member of Hyper-V Administrators, or a user who gets root in the VM (a privileged container, for example), can get around it. See docs/policy.md.</string>
     <string id="DisableSandbox">Turn off hyperbutler sandbox</string>

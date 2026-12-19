@@ -42,7 +42,7 @@ sets nothing of their own. Only HKLM is read; per-user policy is ignored.
 | `ProxyHttp`, `ProxyHttps` | string | yes | dockerd's proxies (`proxy.http`, `proxy.https`). Empty means no proxy. |
 | `ProxyNoProxy` | string | yes | Proxy exceptions (`proxy.noProxy`), comma separated. |
 | `ImportWindowsCA` | DWORD 0/1 | yes | Trust the Windows root certificate store in dockerd (`ca.import`). |
-| `BlockImageLoad` | DWORD 0/1 | no | Refuse `docker load` and `docker import`. This also turns off copying images from Docker Desktop (`hyperbutler import`) and `docker buildx build --load`, which use `docker load`. |
+| `BlockImageLoad` | DWORD 0/1 | no | Refuse `docker load` and `docker import`. This also turns off copying images from Docker Desktop (`hyperbutler import`) and `docker buildx build --load` with a container builder, which use `docker load`. API clients that send a pull as an HTML form are refused, and so are API requests with more than 4 MiB of JSON. |
 | `DisableSandbox` | DWORD 0/1 | no | Refuse the `hyperbutler sandbox` commands. |
 | `DisableUpdateCheck` | DWORD 0/1 | yes | Do not check GitHub for new releases (`updateCheck`). |
 
@@ -115,8 +115,8 @@ VM does not enforce, for example with an older broker service.
 | Who | Effect of the policy |
 |---|---|
 | A user who uses `docker` and hyperbutler normally | The policy holds: pulls from other registries, `docker load`, held settings and the sandbox are refused with a message naming the policy. |
-| Any user running `docker build` | `FROM` and `ADD <url>` reach only allowed registries and hosts. What a `RUN` step downloads, a tarball in the build context and `docker commit` can still make an image: the allow-list controls registries, not where image content comes from. |
-| A user who edits hyperbutler's files (settings, the engine's state), or pulls through another Docker client | The allow-list and `BlockImageLoad` hold, except for `runtimes` in `daemon.json` (next row). The proxy values without an allow-list, `DisableSandbox` and `DisableUpdateCheck` can be got around. |
+| Any user running `docker build` | `FROM` and `ADD <url>` reach only allowed registries and hosts. What a `RUN` step downloads, a tarball in the build context and `docker commit` can still make an image, also under `BlockImageLoad`: these policies control registries, load and import, not where image content comes from. |
+| A user who edits hyperbutler's files (settings, the engine's state), or pulls through another Docker client | The allow-list and `BlockImageLoad` hold, except for `runtimes` in `daemon.json` (next row). One gap is known: a client written for it can hide a `docker import` from a URL from `BlockImageLoad`; with the allow-list, only from an allowed host. The proxy values without an allow-list, `DisableSandbox` and `DisableUpdateCheck` can be got around. |
 | A user who gets root in the VM on purpose | Can get around it. Docker allows this in several ways: `--privileged`, added capabilities with `--network=host`, `--pid=host`, a bind mount of the VM's own folders (such as `-v /run:/x`), or a custom runtime in `daemon.json`. |
 | A member of Hyper-V Administrators | Can run any VM without hyperbutler. `hyperbutler doctor` warns about this when a mandatory policy is set. Remove users from the group (the installer's broker service does not need it). |
 | An administrator of the PC | Can change the policy itself. Out of scope. |
