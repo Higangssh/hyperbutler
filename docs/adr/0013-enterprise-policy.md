@@ -588,7 +588,8 @@ Its findings and the answers:
   nftables rules, a policy check and a deny filter. All of it is mandatory
   adversarial-review territory. The canonicalizer and the relay filter get fuzz targets.
 - `bench/policy` covers the bypass attempts named in the review and the CDN alias table. It
-  runs in the nightly conformance run once phase 2 lands.
+  runs by hand, because writing the policy needs an administrator's consent; the nightly
+  conformance run never elevates.
 - A policy change applies at the next VM start.
 - Revisit when option 3 is designed, since it may move API filtering into one place, or if
   users ask for live policy reload.
