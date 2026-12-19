@@ -674,6 +674,13 @@ their sources go into the bundle like every other origin.
   build available but cannot change its bytes. Pins now move when a fix is wanted, not
   when a mirror drops a file. A bump uploads the new file to `guest-inputs` in the same
   change (`gh release upload guest-inputs <file>`), and the old files stay there.
+- On 2026-12-20, before v0.4.0, the pins moved to what Alpine v3.24 serves: linux-virt
+  6.18.68-r0, docker-engine 29.9.3-r1, containerd 2.3.8-r0, runc 1.4.5-r0, libseccomp
+  2.6.2-r0 and busybox 1.37.0-r35, with `engine-nonpie` rebuilt (run 50518803180). runc
+  1.4.4 brought the workaround for the cgroup v2 kernel bug that "Versions" above lists as
+  missing. Upstream's docker-engine 29.10.1 (2026-11-24) and 29.10.2 (2026-12-10) fix
+  vulnerabilities, and Alpine v3.24 has neither yet. That is past the 7 days of the revisit
+  rule below, so it has to be settled before v0.4.0.
 - `build.ps1` now checks signatures too, on every build: after the SHA-256 pins it streams
   the lock, the pinned files and `fetch-verify.sh` into the digest-pinned Alpine container
   (`--network=none`), which runs the CI check (`apk verify`, `.PKGINFO` name) and returns
