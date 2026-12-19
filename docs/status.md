@@ -102,5 +102,18 @@ same files the soak ran. Its own MSIs were installed over rc.1 before publishing
 the broker service, `start`, `hello-world`, a bind mount read and write, a published port
 and `stop` passed, and a sandbox session ran and showed its change in `sandbox diff`.
 
+v0.4.0-rc.1 is a pre-release with what came after v0.3.0: managed policy
+([policy.md](policy.md), [ADR 0013](adr/0013-enterprise-policy.md)), with the registry
+allow-list and `BlockImageLoad` enforced in the VM and `DisableSandbox` in the broker; a
+Japanese window; a nightly conformance run on the reference machine
+([ADR 0012](adr/0012-conformance-runs-on-a-local-schedule.md)); runc 1.4.5, containerd
+2.3.8, linux-virt 6.18.68, docker-engine 29.9.3-r1, compose v5.8.1 and buildx v0.39.1. The
+guest's docker-engine does not have the security fixes of 29.10.1 and 29.10.2 yet, because
+Alpine v3.24 has not packaged them ([ADR 0005](adr/0005-guest-image.md)). Tested on one
+machine before the tag (Windows 11 Home 26300): `bench/policy` on the packages of v0.3.0,
+the two policy tests that boot a VM on the new ones, and a snapshot package with its own
+broker in the foreground. The policy has not been tested with the broker installed as a
+service, and the 24 h soak has not run.
+
 Bind mounts from Windows paths work but are not yet fast for write-heavy trees: use a
 named volume for `node_modules`.

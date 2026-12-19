@@ -30,6 +30,11 @@ and lets the stock `docker` CLI and Docker Compose talk to it. No WSL, no Docker
 > Home. Some release tests have not run yet, among them an install on a clean PC and a real
 > sleep test; [status](docs/status.md) and the [release checklist](docs/release.md) list
 > them. Early software: try it, report what breaks.
+>
+> **[v0.4.0-rc.1](https://github.com/Higangssh/hyperbutler/releases/tag/v0.4.0-rc.1)**, a
+> pre-release, adds [managed policy for IT departments](docs/policy.md) (a registry
+> allow-list enforced inside the VM, among others), a Japanese window and a runc with
+> security fixes. v0.4.0 follows once it has passed its own 24-hour soak.
 
 ## Highlights
 
