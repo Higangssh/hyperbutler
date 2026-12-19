@@ -66,6 +66,16 @@ func TestDaemonPolicy(t *testing.T) {
 	if !strings.Contains(keys[0].Policy, `RegistryMirrors under HKLM\SOFTWARE\Policies\hyperbutler`) {
 		t.Errorf("policy name %q", keys[0].Policy)
 	}
+	// An allow-list holds what the policy leaves out, as the guest does, and says so.
+	p = &policy.Policy{Mandatory: policy.Values{
+		RegistryAllowList: policy.List{Set: true, V: []string{"docker.io"}},
+		RegistryMirrors:   policy.List{Set: true, V: []string{"https://m.corp"}},
+	}}
+	keys = DaemonPolicy(p)
+	if len(keys) != 2 || string(keys[0].Value) != `["https://m.corp"]` || string(keys[1].Value) != `[]` ||
+		!strings.HasPrefix(keys[0].Policy, "RegistryMirrors ") || !strings.HasPrefix(keys[1].Policy, "RegistryAllowList ") {
+		t.Errorf("allow-list: %+v", keys)
+	}
 	if DaemonPolicy(&policy.Policy{}) != nil {
 		t.Error("no policy, no keys")
 	}

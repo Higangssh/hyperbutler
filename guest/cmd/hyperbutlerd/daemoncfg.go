@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Higangssh/hyperbutler/guest/internal/regate"
 	"github.com/Higangssh/hyperbutler/internal/guestctl"
 )
 
@@ -59,6 +60,13 @@ type dockerdConfig struct {
 	// (ADR 0013, phase 2); markReady then only reports that daemon.json has settled.
 	gate *readyGate
 
+	// locks are the installed policy document's, nil without one; regate is the registry
+	// gate of its allow-list; hostEnv is the environment the host sent last. All three are
+	// guarded by mu and set by lock and applyEnv (dockerdenv.go).
+	locks   *locks
+	regate  *regate.Gate
+	hostEnv []byte
+
 	// mu serializes daemon.json and environment changes: one dockerd restart at a time.
 	mu        sync.Mutex
 	readyDone bool
@@ -75,6 +83,10 @@ func (d *dockerdConfig) apply(ctx context.Context, data []byte, restart bool) (r
 		return r
 	}
 
+	data, err := d.locks.daemonJSON(data)
+	if err != nil {
+		return fail(guestctl.DaemonRejected, "%v", err)
+	}
 	prev, err := os.ReadFile(d.path)
 	prevExists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

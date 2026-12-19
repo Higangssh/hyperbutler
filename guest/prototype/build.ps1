@@ -171,7 +171,7 @@ Expand-Fresh $src['libseccomp'] "$x\libseccomp" 'usr/lib/libseccomp.so.2'
 Expand-Fresh $src['tini-static'] "$x\tini-static"
 # iptables: only the files system.spec names. The package's command names and extension
 # aliases are symlinks, and nine extension pairs differ only in case, which NTFS cannot hold.
-Expand-Fresh $src['iptables'] "$x\iptables" @() @('usr/sbin/xtables-nft-multi', 'usr/lib/xtables/libxt_standard.so', 'usr/lib/xtables/libxt_tcp.so', 'usr/lib/xtables/libxt_udp.so', 'usr/lib/xtables/libxt_NAT.so')
+Expand-Fresh $src['iptables'] "$x\iptables" @() @('usr/sbin/xtables-nft-multi', 'usr/lib/xtables/libxt_standard.so', 'usr/lib/xtables/libxt_tcp.so', 'usr/lib/xtables/libxt_udp.so', 'usr/lib/xtables/libxt_NAT.so', 'usr/lib/xtables/libxt_cgroup.so', 'usr/lib/xtables/libipt_REJECT.so', 'usr/lib/xtables/libip6t_REJECT.so')
 Expand-Fresh $src['libxtables'] "$x\libxtables" 'usr/lib/libxtables.so.12'
 Expand-Fresh $src['libnftnl'] "$x\libnftnl" 'usr/lib/libnftnl.so.11'
 Expand-Fresh $src['libmnl'] "$x\libmnl" 'usr/lib/libmnl.so.0'

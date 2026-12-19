@@ -55,10 +55,25 @@ internal/netstack/hostgw.go net.Dialer 1 host gateway: dials 127.0.0.1 or [::1] 
 # hyperbutlerd (guest) checks that dockerd answers on its Unix socket.
 guest/cmd/hyperbutlerd/daemoncfg.go net.Dialer 1 dials /run/docker.sock ("unix") for GET /_ping
 
+# The registry gate (ADR 0013, phase 2) is dockerd's only way to registries when IT sets
+# RegistryAllowList. It carries the pulls, pushes and build downloads the user asks
+# dockerd for, to the hosts the policy allows, through the user's own proxy settings. It
+# listens on 127.0.0.1 in the guest and opens a connection only to serve a request.
+guest/internal/regate/regate.go net.Dialer 2 connects to the allowed registry (or the corporate proxy) a request of dockerd's names
+guest/internal/regate/regate.go net.Resolver 3 the resolver the dialer uses for that host: two fields and the parameter that sets them
+guest/internal/regate/regate.go net/http.Transport 2 forwards dockerd's plain-HTTP requests to allowed registries: the field and the literal
+guest/internal/regate/regate.go net/http/httputil.ReverseProxy 1 the handler for those plain-HTTP requests
+guest/internal/regate/regate.go golang.org/x/net/proxy.Auth 2 the credentials of a socks5:// proxy the user or IT set
+guest/internal/regate/regate.go golang.org/x/net/proxy.SOCKS5 1 the same connections through that proxy
+guest/internal/regate/regate.go golang.org/x/net/proxy.ContextDialer 1 the type of that SOCKS dialer
+guest/cmd/hyperbutlerd/regate_linux.go net.Resolver 2 the gate's resolver: it asks only the guest network's DNS server, for a name a request gives
+guest/cmd/hyperbutlerd/regate_linux.go net.Dialer 1 connects that resolver to the guest network's DNS server
+
 # Programs started by a name known only at run time run code this scan cannot see.
 cmd/hyperbutler/commands_windows.go exec:computed 1 starts the engine: this executable (os.Executable)
 cmd/hyperbutler/dockercli_windows.go exec:computed 1 runs the docker CLI on PATH (third-party code) with only --version, to warn when it is too old
 guest/cmd/hyperbutlerd/main_linux.go exec:computed 1 dockerd --validate on a new daemon.json; dockerd validates and exits
+guest/cmd/hyperbutlerd/regate_linux.go exec:computed 1 iptables, ip6tables and their -restore forms, which set the registry gate's firewall rules
 cmd/hyperbutler/sandbox_windows.go exec:computed 1 starts the sandbox manager: this executable (os.Executable)
 guest/cmd/sbxd/ctl_linux.go exec:computed 1 runs what the user asks for in a session's terminal, in the session's VM, whose network the host decides
 internal/sandbox/manager/manager.go exec:computed 1 git on PATH with fixed local subcommands on the user's project: rev-parse, config, symbolic-ref, bundle create, log, and fetch from a local bundle file; no remote is contacted

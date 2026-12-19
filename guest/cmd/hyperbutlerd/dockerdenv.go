@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Higangssh/hyperbutler/guest/internal/regate"
 	"github.com/Higangssh/hyperbutler/internal/dockerenv"
 	"github.com/Higangssh/hyperbutler/internal/guestctl"
 )
@@ -24,6 +25,9 @@ type dockerdEnv struct {
 	env    string // KEY=VALUE lines; absent: none
 	bundle string // the combined CA bundle; absent: the stock bundle is used
 	stock  string // the image's stock bundle (/etc/ssl/certs/ca-certificates.crt)
+	// host keeps the document the host sent when the registry gate uses its proxies
+	// (locks.env), for a restarted hyperbutlerd.
+	host string
 }
 
 // readOpt reads path; a missing file is nil, not an error.
@@ -56,9 +60,10 @@ func writeOpt(path string, data []byte) error {
 	return nil
 }
 
-// files renders doc as the contents of env and bundle (nil: no file).
-func (e *dockerdEnv) files(doc *dockerenv.Doc) (env, bundle []byte, added int, err error) {
-	if certs := doc.Certs(); len(certs) > 0 {
+// files renders doc, with the CA certificates certs (DER) in place of its own, as the
+// contents of env and bundle (nil: no file).
+func (e *dockerdEnv) files(doc *dockerenv.Doc, certs [][]byte) (env, bundle []byte, added int, err error) {
+	if len(certs) > 0 {
 		stock, err := readOpt(e.stock)
 		if err != nil {
 			return nil, nil, 0, fmt.Errorf("read the stock CA bundle: %w", err)
@@ -101,9 +106,25 @@ func (d *dockerdConfig) applyEnv(ctx context.Context, data []byte, restart bool)
 	if err != nil {
 		return fail(guestctl.DaemonRejected, "%v", err)
 	}
-	env, bundle, added, err := e.files(doc)
+	d.hostEnv = data
+	doc, certs, up := d.locks.env(doc)
+	env, bundle, added, err := e.files(doc, certs)
 	if err != nil {
 		return fail(guestctl.DaemonFailed, "%v", err)
+	}
+	if up != nil {
+		// The proxies the host sent are the gate's; dockerd's environment names the gate
+		// and stays the same, so a new proxy needs no dockerd restart.
+		if err := d.setUpstream(up, bundle); err != nil {
+			return fail(guestctl.DaemonFailed, "%v", err)
+		}
+		prev, _ := readOpt(e.host)
+		if !bytes.Equal(prev, data) {
+			if err := writeOpt(e.host, data); err != nil {
+				return fail(guestctl.DaemonFailed, "keep the proxy settings: %v", err)
+			}
+			res.Flags |= guestctl.DaemonChanged
+		}
 	}
 	prevEnv, err1 := readOpt(e.env)
 	prevBundle, err2 := readOpt(e.bundle)
@@ -158,6 +179,82 @@ func (d *dockerdConfig) applyEnv(ctx context.Context, data []byte, restart bool)
 	r := fail(guestctl.DaemonRolledBack, "dockerd did not start with the new environment (%v); the previous one is back in effect", err)
 	r.Flags = guestctl.DaemonChanged | guestctl.DaemonRestarted
 	return r
+}
+
+// setUpstream gives the registry gate its proxies. bundle is dockerd's CA bundle, nil for
+// the stock one.
+func (d *dockerdConfig) setUpstream(up *regate.Upstream, bundle []byte) error {
+	if d.regate == nil {
+		return errors.New("the registry gate is not running")
+	}
+	if bundle == nil {
+		var err error
+		if bundle, err = readOpt(d.denv.stock); err != nil {
+			return fmt.Errorf("read the stock CA bundle: %w", err)
+		}
+	}
+	up.Roots = certPool(bundle)
+	d.regate.SetUpstream(*up)
+	return nil
+}
+
+// lock applies the installed policy document's locks from now on, and to what the host
+// sent before it. g is the registry gate, nil without an allow-list. After a restart of
+// hyperbutlerd (restarted) dockerd may be running with the files, which were locked when
+// they were written; only the gate's proxies are read again.
+func (d *dockerdConfig) lock(l *locks, g *regate.Gate, restarted bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.locks, d.regate = l, g
+	if restarted {
+		if !l.gated() || d.denv == nil {
+			return nil
+		}
+		data, err := readOpt(d.denv.host)
+		if err != nil {
+			return err
+		}
+		doc, err := dockerenv.Decode(data)
+		if err != nil {
+			return err
+		}
+		_, _, up := l.env(doc)
+		bundle, err := readOpt(d.denv.bundle)
+		if err != nil {
+			return err
+		}
+		return d.setUpstream(up, bundle)
+	}
+	if l.gated() {
+		if d.denv == nil {
+			return errors.New("an allow-list needs dockerd's environment (-dockerd-env)")
+		}
+		doc, err := dockerenv.Decode(d.hostEnv)
+		if err != nil {
+			return err
+		}
+		doc, certs, up := l.env(doc)
+		env, bundle, _, err := d.denv.files(doc, certs)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(d.setUpstream(up, bundle), writeOpt(d.denv.host, d.hostEnv),
+			writeOpt(d.denv.bundle, bundle), writeOpt(d.denv.env, env)); err != nil {
+			return err
+		}
+	}
+	cur, err := readOpt(d.path)
+	if err != nil {
+		return err
+	}
+	locked, err := l.daemonJSON(cur)
+	if err != nil {
+		logf("daemon.json: dropped, the policy document refuses it: %v", err)
+		if locked, err = l.daemonJSON(nil); err != nil {
+			return err
+		}
+	}
+	return d.put(locked)
 }
 
 func sameOpt(a, b []byte) bool { return (a == nil) == (b == nil) && bytes.Equal(a, b) }

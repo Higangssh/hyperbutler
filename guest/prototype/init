@@ -269,6 +269,9 @@ DOCKERD_ENV=$RUNDIR/dockerd.env
 HYPERBUTLERD_DAEMON="-daemon-config $DAEMON_JSON -dockerd-env $DOCKERD_ENV -ca-bundle $RUNDIR/ca-certificates.crt"
 if [ -d /sys/bus/vmbus ]; then
 	rm -f /run/hyperbutlerd.ready
+	# For the registry gate's rules, which hyperbutlerd adds when the policy document
+	# arrives.
+	[ -n "$POLICY" ] && modprobe -a xt_cgroup ipt_REJECT ip6t_REJECT
 	(while :; do
 		# shellcheck disable=SC2086
 		hyperbutlerd $HYPERBUTLERD_ARGS $HYPERBUTLERD_CACHE $HYPERBUTLERD_SHARE $HYPERBUTLERD_DAEMON -ready /run/hyperbutlerd.ready >/dev/console 2>&1
@@ -381,6 +384,16 @@ start_dockerd() {
 				HTTP_PROXY=* | HTTPS_PROXY=* | NO_PROXY=* | SSL_CERT_FILE=*) export "$kv" ;;
 				esac
 			done <"$DOCKERD_ENV"
+		fi
+		# A policy with a registry allow-list: hyperbutlerd names the cgroup whose
+		# connections its rules hold to the registry gate. No cgroup, no dockerd. The
+		# subshell moves itself (0 is the writing process), then becomes dockerd.
+		if [ -e "$RUNDIR/dockerd.cgroup" ]; then
+			cg=$(cat "$RUNDIR/dockerd.cgroup")
+			if [ -z "$cg" ] || ! echo 0 >"/sys/fs/cgroup/$cg/cgroup.procs"; then
+				t dockerd-cgroup-failed
+				exit 1
+			fi
 		fi
 		exec dockerd --host=unix:///run/docker.sock --iptables=false --ip6tables=false \
 			--shutdown-timeout=10 --log-level="$LOGLEVEL" "$@" >/dev/console 2>&1

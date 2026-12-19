@@ -151,6 +151,9 @@ func (p *hcsProvider) Boot(ctx context.Context, bs BootSpec) (_ Lease, _ Runtime
 		}
 		spec.System = img.System
 	}
+	if cfg.testPolicyDoc != nil {
+		spec.PolicyHash = policy.HashOf(cfg.testPolicyDoc)
+	}
 	vcfg, err := vmtemplate.Build(spec)
 	if err != nil {
 		return nil, RuntimeInfo{}, err
@@ -187,7 +190,7 @@ func (p *hcsProvider) Boot(ctx context.Context, bs BootSpec) (_ Lease, _ Runtime
 	if err != nil {
 		return nil, RuntimeInfo{}, err
 	}
-	return l, RuntimeInfo{VMID: cfg.VMID, RuntimeID: rid, Secret: secret}, nil
+	return l, RuntimeInfo{VMID: cfg.VMID, RuntimeID: rid, Secret: secret, PolicyDoc: cfg.testPolicyDoc, PolicyHash: spec.PolicyHash}, nil
 }
 
 // hcsLease is a compute system this process created.

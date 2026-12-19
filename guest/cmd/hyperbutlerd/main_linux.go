@@ -52,7 +52,9 @@ import (
 
 	"github.com/Higangssh/hyperbutler/guest/internal/fsguard"
 	"github.com/Higangssh/hyperbutler/guest/internal/policy"
+	"github.com/Higangssh/hyperbutler/guest/internal/regate"
 	"github.com/Higangssh/hyperbutler/internal/guestctl"
+	guestpolicy "github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/spaceguard"
 	"github.com/Higangssh/hyperbutler/internal/vmsecret"
 )
@@ -256,19 +258,34 @@ func newDaemon(o options) (*daemon, error) {
 		// With a policy hash on the command line, daemon.ready also waits for the
 		// policy document, and the init waits for daemon.ready without a timeout.
 		cmd, cmdErr := readCmdline(o.cmdline)
-		var gate *readyGate
-		d.pol = newGuestPolicy(cmd, cmdErr, filepath.Join(dir, "policy"), func() {
-			if gate != nil {
-				gate.policyInstalled()
-			}
-		})
-		gate = newReadyGate(d.dcfg.ready, cmdlineHas(cmd, "hyperbutler.daemoncfg=1"), d.pol.enforced && !d.pol.done)
-		d.dcfg.gate = gate
-		d.features |= guestctl.FeaturePolicy
 		if o.dockerdEnv != "" {
-			d.dcfg.denv = &dockerdEnv{env: o.dockerdEnv, bundle: o.caBundle, stock: o.caStock}
+			d.dcfg.denv = &dockerdEnv{env: o.dockerdEnv, bundle: o.caBundle, stock: o.caStock, host: filepath.Join(dir, "gate.env")}
 			d.features |= guestctl.FeatureDockerdEnv
 		}
+		// Without the registry gate dockerd must not go on: its rules stay, but another
+		// process could take the gate's port.
+		gateFailed := func(err error) {
+			log.Printf("%v; powering off", err)
+			_ = unix.Kill(pid, unix.SIGTERM)
+		}
+		d.pol = newGuestPolicy(cmd, cmdErr, filepath.Join(dir, "policy"), func(doc *guestpolicy.GuestDoc, restarted bool) error {
+			var g *regate.Gate
+			l := newLocks(doc, cmd)
+			if doc.Allow != nil {
+				var err error
+				if g, err = startGate(doc, l.dns, o.cgroupRoot, filepath.Join(dir, "dockerd.cgroup"), gateFailed); err != nil {
+					return err
+				}
+			}
+			return d.dcfg.lock(l, g, restarted)
+		})
+		if d.pol.err != nil {
+			gateFailed(d.pol.err)
+		}
+		gate := newReadyGate(d.dcfg.ready, cmdlineHas(cmd, "hyperbutler.daemoncfg=1"), d.pol.enforced && !d.pol.done)
+		d.dcfg.gate = gate
+		d.pol.ready = gate.policyInstalled
+		d.features |= guestctl.FeaturePolicy
 	}
 	return d, nil
 }

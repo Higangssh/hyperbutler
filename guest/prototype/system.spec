@@ -77,6 +77,10 @@ file usr/lib/xtables/libxt_tcp.so ${IPTABLES}/usr/lib/xtables/libxt_tcp.so 0644
 file usr/lib/xtables/libxt_udp.so ${IPTABLES}/usr/lib/xtables/libxt_udp.so 0644
 file usr/lib/xtables/libxt_NAT.so ${IPTABLES}/usr/lib/xtables/libxt_NAT.so 0644
 slink usr/lib/xtables/libxt_DNAT.so libxt_NAT.so
+# For the registry gate's rules (hyperbutlerd, ADR 0013 phase 2).
+file usr/lib/xtables/libxt_cgroup.so ${IPTABLES}/usr/lib/xtables/libxt_cgroup.so 0644
+file usr/lib/xtables/libipt_REJECT.so ${IPTABLES}/usr/lib/xtables/libipt_REJECT.so 0644
+file usr/lib/xtables/libip6t_REJECT.so ${IPTABLES}/usr/lib/xtables/libip6t_REJECT.so 0644
 slink usr/lib/xtables/libxt_SNAT.so libxt_NAT.so
 file usr/lib/libxtables.so.12 ${LIBXTABLES}/usr/lib/libxtables.so.12.7.0 0755
 file usr/lib/libnftnl.so.11 ${LIBNFTNL}/usr/lib/libnftnl.so.11.7.0 0755

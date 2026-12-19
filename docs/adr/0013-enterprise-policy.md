@@ -232,9 +232,27 @@ rather than fail mid-copy); its volumes go through the API like any client's.
   - **Mirrors** come only from the `RegistryMirrors` policy.
   - **NO_PROXY.** hyperbutler's own additions to NO_PROXY for registry hosts are turned off,
     so the gate sees every registry connection.
-- **The registry gate.** It is a proxy in the guest, and it is the only egress for
-  dockerd's cgroup, enforced with nftables `socket cgroupv2`. That needs `nft_socket`, which
-  the image does not load today: check the linux-virt config first.
+  - **DNS.** dockerd itself resolves nothing. When any mirror or insecure registry is set,
+    dockerd looks up the name of every registry, and one whose addresses are all loopback
+    or inside an `insecure-registries` CIDR gets no certificate check. The DNS server is
+    the user's own network stack, so its answers could turn the check off for any allowed
+    name (reproduced on a VM: a pull from a self-signed server under an allowed name). The
+    guest's `resolv.conf` names an address the firewall refuses, dockerd gets the real
+    server as its `dns` default for containers, and the gate resolves names itself. As a
+    result a CIDR in `InsecureRegistries` covers only registries named by address.
+- **The registry gate.** It is a proxy in the guest's `hyperbutlerd`, on 127.0.0.1:1021, and
+  it is the only egress for dockerd's cgroup (`hyperbutler-dockerd`, which also holds its
+  containerd, BuildKit and docker-proxy). iptables rules matching the cgroup (`xt_cgroup`)
+  enforce it. They replace the planned nftables `socket cgroupv2`: the image has iptables
+  for dockerd anyway, and no `nft`.
+  - The rules refuse new TCP connections of that cgroup over `eth0` and `lo`, except to the
+    gate and to loopback ports the allow-list names. Connections to containers stay open,
+    because docker-proxy serves published ports, and DNS over `eth0` stays open, because
+    dockerd forwards the queries of containers on user networks.
+  - It fails closed. The init starts dockerd only inside the cgroup, and the VM powers off
+    if the gate cannot start or stops serving.
+  - Remote log drivers (`fluentd`, `syslog` and the like) connect from dockerd, so under an
+    allow-list they reach only listed hosts, if any.
   - It handles CONNECT and absolute-URI GET (plain-HTTP insecure registries). It chains to
     the policy's corporate proxy, including that proxy's authentication.
   - **Hosts.** Registries redirect blob downloads to CDNs, so a list of hostnames alone would
@@ -242,7 +260,8 @@ rather than fail mid-copy); its volumes go through the API like any client's.
     to date by `bench/policy`. For example, `docker.io` means registry-1, auth, index and
     Docker's blob CDN hosts, and `ghcr.io` includes `pkg-containers.githubusercontent.com`.
     Entries may use wildcards (`*.example.com`). Other registries need their CDN hosts
-    listed, and the IT docs say so.
+    listed, and the IT docs say so. `registry.k8s.io` is one of them on purpose: it
+    redirects to `*.pkg.dev`, where anyone can publish.
   - A refused connection names the policy in dockerd's error.
   - `ADD <url>` to a host that is not listed fails, which is intended.
 - **Load and import.** `BlockImageLoad` is enforced in the guest agent's API relay. That is
@@ -427,6 +446,8 @@ before implementation; see "Review of the wire interface" below.
 - **Members of Hyper-V Administrators.** They can boot any image with any command line.
   `doctor` warns when a mandatory policy is set and the user is a member. The MSI adds
   members only with `ADDHYPERVADMIN=1`.
+- **Content on a shared host.** The gate decides by host name. Where a registry's blobs
+  live on a CDN name it shares, the whole name is allowed.
 - **The proxy path.** The proxy policies fix dockerd's configuration, not the network
   path. The gate's CONNECT to the corporate proxy runs through the user's own network
   stack, which can answer it and go direct. The allow-list and the CA lock still hold,

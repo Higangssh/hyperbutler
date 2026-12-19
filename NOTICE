@@ -72,6 +72,12 @@ The user-mode guest network (internal/netstack, ADR 0006) links these into hyper
   https://github.com/google/btree
   Apache License 2.0, Copyright Google Inc. Imported by gVisor.
 
+- golang.org/x/net v0.63.0 and golang.org/x/text v0.45.0
+  https://cs.opensource.google/go/x/net, https://cs.opensource.google/go/x/text
+  BSD 3-Clause License, Copyright 2009 The Go Authors.
+  publicsuffix is used by the sandbox's egress rules. http/httpproxy and proxy (SOCKS5) are
+  used by the guest's registry gate (guest/internal/regate), and link golang.org/x/text.
+
 - golang.org/x/exp v0.0.0-20231110203233-9a3e6036ecaa and golang.org/x/time v0.15.0
   https://cs.opensource.google/go/x/exp, https://cs.opensource.google/go/x/time
   BSD 3-Clause License, Copyright 2009 The Go Authors. Imported by gVisor.

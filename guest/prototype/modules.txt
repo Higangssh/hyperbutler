@@ -28,3 +28,8 @@ nft_chain_nat
 nft_nat
 xt_nat
 xt_tcpudp
+# The registry gate's rules (ADR 0013, phase 2; guest/cmd/hyperbutlerd/locks.go), loaded
+# only when the command line has a policy.
+xt_cgroup
+ipt_REJECT
+ip6t_REJECT

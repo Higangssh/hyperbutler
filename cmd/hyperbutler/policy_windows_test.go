@@ -51,6 +51,12 @@ func TestPolicyChecks(t *testing.T) {
 	if len(cs) != 1 || cs[0].Status != doctorInfo {
 		t.Errorf("%+v", cs)
 	}
+	// With an allow-list the VM enforces, and the user's own CA certificates are out.
+	gated := &policy.Policy{Mandatory: policy.Values{RegistryAllowList: policy.List{Set: true, V: []string{"docker.io"}}}}
+	cs = policyChecks(gated, false, nil)
+	if len(cs) != 2 || !strings.Contains(cs[0].Summary, "the VM enforces RegistryAllowList") || !strings.Contains(cs[1].Summary, "ca.extraFile") {
+		t.Errorf("%+v", cs)
+	}
 }
 
 func TestPolicyRefuses(t *testing.T) {

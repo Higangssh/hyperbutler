@@ -33,7 +33,7 @@ func TestDockerdEnvContract(t *testing.T) {
 	if err := doc.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	env, _, _, err := e.files(&doc)
+	env, _, _, err := e.files(&doc, doc.Certs())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestInitReadsDockerdEnv(t *testing.T) {
 	dir := t.TempDir()
 	e := &dockerdEnv{bundle: "/run/hyperbutler/ca-certificates.crt", stock: filepath.Join(dir, "none")}
 	doc := trickyDoc
-	env, _, _, err := e.files(&doc)
+	env, _, _, err := e.files(&doc, doc.Certs())
 	if err != nil {
 		t.Fatal(err)
 	}

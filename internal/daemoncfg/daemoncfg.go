@@ -81,12 +81,19 @@ type Options struct {
 	// Policy are the keys the machine's policy sets (ADR 0013): a file that sets one is
 	// refused, and the file must leave room for them.
 	Policy []PolicyKey
+
+	// delivered is set for a file that has hyperbutler's additions already (Lock).
+	delivered bool
 }
 
 // Check reports why b cannot be used as the guest's daemon.json, or nil. It never
 // changes b.
 func Check(b []byte, opts Options) error {
-	if limit := MaxSize - DefaultsRoom - policyRoom(opts.Policy); len(b) > limit {
+	limit := MaxSize - DefaultsRoom - policyRoom(opts.Policy)
+	if opts.delivered {
+		limit = MaxSize
+	}
+	if len(b) > limit {
 		return &Error{Msg: fmt.Sprintf("daemon.json is %d bytes; the limit is %d", len(b), limit)}
 	}
 	if bytes.HasPrefix(b, []byte("\xef\xbb\xbf")) {

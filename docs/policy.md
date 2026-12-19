@@ -5,11 +5,12 @@ hyperbutler reads a machine policy that IT sets with Group Policy or Intune
 Registry Access Management: which registries images come from, the proxy and
 certificates dockerd uses, and a few switches.
 
-> **This release is advisory (ADR 0013 phase 1).** hyperbutler applies the policy
-> itself, in the program the user runs. It keeps honest users on the approved path
-> and makes the settings consistent across a fleet. It does **not** stop a user who
-> means to get around it: see [What is enforced](#what-is-enforced). Enforcement
-> inside the VM, which the user cannot change, is phase 2.
+> **What holds (ADR 0013).** The registry allow-list, and the mirrors, insecure
+> registries and CA certificates dockerd uses with it, are enforced inside the VM,
+> which the broker service starts and the user cannot change. The other policies,
+> `BlockImageLoad` among them, are applied by the program the user runs: they keep
+> honest users on the approved path, and do **not** stop a user who means to get
+> around them. See [What is enforced](#what-is-enforced).
 
 ## Install the template
 
@@ -34,7 +35,7 @@ sets nothing of their own. Only HKLM is read; per-user policy is ignored.
 
 | Policy | Type | Recommended? | What it does |
 |---|---|---|---|
-| `RegistryAllowList` | list | no | Only these registries may be pulled from, pushed to or used for plugins (not yet build `FROM`, see below). Entries are `host`, `host:port` or `*.domain`. Docker Hub is `docker.io` (`index.docker.io` and `registry-1.docker.io` mean the same). |
+| `RegistryAllowList` | list | no | Only these registries may be pulled from, pushed to, used for plugins or built `FROM`. See [The registry allow-list](#the-registry-allow-list). Entries are `host`, `host:port` or `*.domain`. Docker Hub is `docker.io` (`index.docker.io` and `registry-1.docker.io` mean the same). |
 | `RegistryMirrors` | list | no | dockerd's `registry-mirrors`, as `https://` URLs. |
 | `InsecureRegistries` | list | no | dockerd's `insecure-registries`, as `host:port` or a CIDR. |
 | `ProxyHttp`, `ProxyHttps` | string | yes | dockerd's proxies (`proxy.http`, `proxy.https`). Empty means no proxy. |
@@ -58,10 +59,33 @@ HKLM\SOFTWARE\Policies\hyperbutler\RegistryAllowList
     2   REG_SZ  *.mirror.corp.example
 ```
 
+### The registry allow-list
+
+With `RegistryAllowList` set, dockerd reaches only the listed hosts. That covers
+`docker pull`, `run`, `push`, plugins, and `FROM` and `ADD <url>` in a build. Containers,
+and the `RUN` steps of a build, are not limited.
+
+- **Download hosts.** Registries send image layers from other host names. hyperbutler
+  knows them for `docker.io`, `ghcr.io`, `quay.io`, `mcr.microsoft.com` and other
+  well-known registries. For any other registry, list its download hosts too.
+  `registry.k8s.io` needs `*.pkg.dev` and `cdn.registry.k8s.io`; anyone can publish on
+  `pkg.dev`, so hyperbutler does not add it for you. The error of a refused pull names the
+  host that is missing.
+- **Mirrors and insecure registries** are only the ones `RegistryMirrors` and
+  `InsecureRegistries` set. A CIDR in `InsecureRegistries` covers registries named by IP
+  address, not by host name.
+- **Certificates.** dockerd trusts the standard public roots and the roots of the
+  computer's store (Local Machine). It ignores the user's own store and `ca.extraFile`.
+  Push the CA of an internal registry or of a TLS-inspecting proxy to the computer's
+  *Trusted Root Certification Authorities* with Group Policy. With `ImportWindowsCA` set
+  to 0 only the standard roots count.
+- **Remote log drivers** such as `fluentd` and `syslog` connect from dockerd, so they
+  work only with listed hosts.
+
 ### daemon.json
 
-While `RegistryMirrors` or `InsecureRegistries` is set, a user's own `daemon.json`
-that sets the same key is set aside **whole** (its other settings too) until the user
+While `RegistryMirrors`, `InsecureRegistries` or `RegistryAllowList` is set, a user's own `daemon.json`
+that sets `registry-mirrors` or `insecure-registries` otherwise is set aside **whole** (its other settings too) until the user
 removes the key; `hyperbutler config daemon validate` names it. If dockerd refuses
 the policy's own values, it runs without them and `hyperbutler doctor` warns.
 
@@ -81,23 +105,22 @@ with another policy.
 
 ## What is enforced
 
-Phase 1 applies the policy in hyperbutler.exe, which runs as the user. This table
-says what each kind of user can do about it.
+The registry allow-list and its locks are enforced in the VM. Every other policy is
+applied in hyperbutler.exe, which runs as the user. `hyperbutler doctor` warns when the
+VM does not enforce, for example with an older broker service.
 
 | Who | Effect of the policy |
 |---|---|
 | A user who uses `docker` and hyperbutler normally | The policy holds: pulls from other registries, `docker load`, held settings and the sandbox are refused with a message naming the policy. |
-| Any user running `docker build` | Base images a build pulls (`FROM`) are fetched inside dockerd and are **not** checked in phase 1. Neither is content a build step, `ADD` or `docker commit` brings in. |
-| A user who edits hyperbutler's files (settings, the engine's state) or runs an older hyperbutler | Can get around it. The files are the user's own. |
-| A user who sends Docker API requests to the guest another way, or runs another engine | Can get around it. The registry check is in hyperbutler's API proxy on the user's side. |
+| Any user running `docker build` | `FROM` and `ADD <url>` reach only allowed registries and hosts. What a `RUN` step downloads, a tarball in the build context and `docker commit` can still make an image: the allow-list controls registries, not where image content comes from. |
+| A user who edits hyperbutler's files (settings, the engine's state) or sends Docker API requests to the guest another way | The allow-list holds. `BlockImageLoad`, the proxy values without an allow-list, `DisableSandbox` and `DisableUpdateCheck` can be got around. |
+| A user who runs a privileged container | Can get around it: such a container is root in the VM. |
 | A member of Hyper-V Administrators | Can run any VM without hyperbutler. `hyperbutler doctor` warns about this when a mandatory policy is set. Remove users from the group (the installer's broker service does not need it). |
 | An administrator of the PC | Can change the policy itself. Out of scope. |
 
-Phase 2 (ADR 0013) moves the registry check and the locked daemon settings into
-the guest, where the broker service, not the user, decides what the VM runs with.
-Until then, use the policy for consistency and as a guard rail, and keep network
-controls (an egress proxy that allows only your registries) if you need a hard
-boundary.
+The proxy values set what dockerd uses, not the path of its traffic, which runs through
+a program of the user's. Keep network controls (an egress proxy that allows only your
+registries) if you need a hard boundary.
 
 ## Check a PC
 

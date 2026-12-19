@@ -90,6 +90,9 @@ type Config struct {
 	// OnPolicy, if set, is told how the machine's policy applies to the booted VM:
 	// PolicyEnforced, PolicyAdvisory or "" (no policy).
 	OnPolicy func(mode string)
+	// testPolicyDoc makes the in-process provider boot the VM with a guest policy
+	// document, as the broker does. Only integration tests can set it.
+	testPolicyDoc []byte
 	// ReadyTimeout bounds the wait for dockerd (90 s). ShutdownTimeout bounds the guest's
 	// orderly power-off before the VM is terminated (25 s).
 	ReadyTimeout, ShutdownTimeout time.Duration

@@ -20,17 +20,22 @@ import (
 // document is installed only when its hash is that one. With a hash on the command
 // line dockerd does not start until the document is installed (readyGate).
 //
-// This change installs the document only. The parts that act on it (the registry gate,
-// the load and import check in the API relay, the locked dockerd settings) read it from
-// path.
+// Installing it starts the registry gate and locks dockerd's settings (locks.go). The
+// load and import check in the API relay is not done yet.
 type guestPolicy struct {
 	// enforced is set when the command line carries policy.CmdlineKey at all, even a
 	// malformed one: then want is zero, nothing matches, and dockerd never starts.
 	enforced bool
 	want     policy.Hash
 	path     string // the installed document, root only, on the /run tmpfs
-	// installed is called once, after the document is installed.
-	installed func()
+	// install makes the document take effect, once, before dockerd is let start.
+	// restarted says an earlier hyperbutlerd did that and dockerd may be running.
+	install func(doc *policy.GuestDoc, restarted bool) error
+	// err is why a document found at a restart could not take effect again.
+	err error
+
+	// ready, if set, is called after a document is installed: dockerd may start.
+	ready func()
 
 	mu   sync.Mutex
 	done bool
@@ -41,8 +46,8 @@ type guestPolicy struct {
 // whether it has a policy acts as if it had one that nothing matches. A document
 // installed by an earlier hyperbutlerd (which the init restarts if it dies) is taken up
 // again if it still has the command line's hash.
-func newGuestPolicy(cmdline string, cmdErr error, path string, installed func()) *guestPolicy {
-	p := &guestPolicy{path: path, installed: installed}
+func newGuestPolicy(cmdline string, cmdErr error, path string, install func(*policy.GuestDoc, bool) error) *guestPolicy {
+	p := &guestPolicy{path: path, install: install}
 	h, ok, err := policy.HashFromCmdline(cmdline)
 	if cmdErr != nil {
 		err = cmdErr
@@ -57,9 +62,14 @@ func newGuestPolicy(cmdline string, cmdErr error, path string, installed func())
 	if p.enforced && !p.want.IsZero() {
 		//nolint:gosec // G304: path is hyperbutlerd's own file under /run/hyperbutler
 		if b, err := os.ReadFile(path); err == nil && policy.HashOf(b) == p.want {
-			p.done = true
-			logf("policy: the installed document has the command line's hash")
-			p.installed()
+			doc, err := policy.DecodeGuestDoc(b)
+			if err == nil {
+				err = p.install(doc, true)
+			}
+			if p.err = err; err == nil {
+				p.done = true
+				logf("policy: the installed document has the command line's hash")
+			}
 		}
 	}
 	return p
@@ -83,8 +93,12 @@ func (p *guestPolicy) apply(data []byte) guestctl.PolicyResult {
 	if p.done {
 		return guestctl.PolicyResult{Code: guestctl.PolicyOK} // the same document again: a reconnect
 	}
-	if _, err := policy.DecodeGuestDoc(data); err != nil {
+	doc, err := policy.DecodeGuestDoc(data)
+	if err != nil {
 		return fail(guestctl.PolicyMalformed, "%v", err)
+	}
+	if err := p.install(doc, false); err != nil {
+		return fail(guestctl.PolicyMalformed, "install: %v", err)
 	}
 	if err := writeFileAtomic(p.path, data); err != nil {
 		// Not installed, and dockerd keeps waiting. The engine treats every refusal as
@@ -94,7 +108,9 @@ func (p *guestPolicy) apply(data []byte) guestctl.PolicyResult {
 	}
 	p.done = true
 	logf("policy: installed a %d-byte document", len(data))
-	p.installed()
+	if p.ready != nil {
+		p.ready()
+	}
 	return guestctl.PolicyResult{Code: guestctl.PolicyOK}
 }
 

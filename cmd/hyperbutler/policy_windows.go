@@ -60,10 +60,19 @@ func policyChecks(p *policy.Policy, member bool, st *engine.State) []DoctorCheck
 		out = append(out, DoctorCheck{ID: "policy", Status: doctorWarn,
 			Summary: "recommended policy values that cannot be used are ignored: " + strings.Join(rec, "; ")})
 	}
+	gated := p.Mandatory.RegistryAllowList.Set
 	if names := policyNames(p); len(names) > 0 {
+		how := "hyperbutler applies it itself; it does not stop a user who edits its files or uses another Docker client (docs/policy.md)"
+		if gated {
+			how = "the VM enforces RegistryAllowList, with the mirrors, insecure registries and CA certificates dockerd uses; hyperbutler applies the rest itself (docs/policy.md)"
+		}
 		out = append(out, DoctorCheck{ID: "policy", Status: doctorInfo,
-			Summary: fmt.Sprintf(`managed policy in force (HKLM\%s): %s. hyperbutler applies it itself; it does not stop a user who edits its files or uses another Docker client (docs/policy.md)`,
-				policy.KeyPath, strings.Join(names, ", "))})
+			Summary: fmt.Sprintf(`managed policy in force (HKLM\%s): %s. %s`,
+				policy.KeyPath, strings.Join(names, ", "), how)})
+	}
+	if gated {
+		out = append(out, DoctorCheck{ID: "policy", Status: doctorInfo,
+			Summary: "with RegistryAllowList set, dockerd does not trust the certificates of your own Windows store or of ca.extraFile, only the standard ones and the ones your IT department installs for the whole PC"})
 	}
 	if member && !p.Mandatory.IsZero() {
 		out = append(out, DoctorCheck{ID: "policy", Status: doctorWarn,

@@ -70,7 +70,9 @@ func PolicyLocation(name string) string {
 }
 
 // DaemonPolicy returns the daemon.json keys the mandatory policy sets
-// (REQ-POL-003): registry-mirrors and insecure-registries.
+// (REQ-POL-003): registry-mirrors and insecure-registries. With a registry allow-list
+// the ones it does not set are held empty, as the guest holds them: a mirror or an
+// insecure registry of the user's could serve any image under an allowed name.
 func DaemonPolicy(p *policy.Policy) []daemoncfg.PolicyKey {
 	if p == nil {
 		return nil
@@ -78,7 +80,10 @@ func DaemonPolicy(p *policy.Policy) []daemoncfg.PolicyKey {
 	var keys []daemoncfg.PolicyKey
 	add := func(key, name string, l policy.List) {
 		if !l.Set {
-			return
+			if !p.Mandatory.RegistryAllowList.Set {
+				return
+			}
+			name = policy.NameRegistryAllowList
 		}
 		v := l.V
 		if v == nil {

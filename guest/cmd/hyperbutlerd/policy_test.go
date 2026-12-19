@@ -31,7 +31,7 @@ func TestGuestPolicyApply(t *testing.T) {
 	doc := testDoc(t)
 	path := filepath.Join(t.TempDir(), "run", "policy")
 	calls := 0
-	p := newGuestPolicy(cmdlineFor(doc), nil, path, func() { calls++ })
+	p := newGuestPolicy(cmdlineFor(doc), nil, path, func(*policy.GuestDoc, bool) error { calls++; return nil })
 	if !p.enforced || p.done {
 		t.Fatalf("enforced=%v done=%v", p.enforced, p.done)
 	}
@@ -56,7 +56,13 @@ func TestGuestPolicyApply(t *testing.T) {
 	}
 	// A restarted hyperbutlerd takes the installed document up again.
 	calls2 := 0
-	p2 := newGuestPolicy(cmdlineFor(doc), nil, path, func() { calls2++ })
+	p2 := newGuestPolicy(cmdlineFor(doc), nil, path, func(_ *policy.GuestDoc, restarted bool) error {
+		if !restarted {
+			t.Error("not told it is a restart")
+		}
+		calls2++
+		return nil
+	})
 	if !p2.done || calls2 != 1 {
 		t.Fatalf("restart: done=%v installed %d", p2.done, calls2)
 	}
@@ -66,7 +72,7 @@ func TestGuestPolicyApply(t *testing.T) {
 func TestGuestPolicyMalformed(t *testing.T) {
 	bad := []byte(policy.GuestDocHeader + `{"x":1}`)
 	path := filepath.Join(t.TempDir(), "policy")
-	p := newGuestPolicy(cmdlineFor(bad), nil, path, func() { t.Fatal("installed") })
+	p := newGuestPolicy(cmdlineFor(bad), nil, path, func(*policy.GuestDoc, bool) error { t.Fatal("installed"); return nil })
 	if r := p.apply(bad); r.Code != guestctl.PolicyMalformed || exists(path) {
 		t.Fatalf("%+v", r)
 	}
@@ -77,7 +83,7 @@ func TestGuestPolicyMalformed(t *testing.T) {
 func TestGuestPolicyCommandLine(t *testing.T) {
 	doc := testDoc(t)
 	dir := t.TempDir()
-	p := newGuestPolicy("console=hvc0 hyperbutler.daemoncfg=1", nil, filepath.Join(dir, "a"), func() {})
+	p := newGuestPolicy("console=hvc0 hyperbutler.daemoncfg=1", nil, filepath.Join(dir, "a"), func(*policy.GuestDoc, bool) error { return nil })
 	if p.enforced {
 		t.Fatal("enforced without a hash")
 	}
@@ -93,7 +99,7 @@ func TestGuestPolicyCommandLine(t *testing.T) {
 		"bare key":   {policy.CmdlineKey, nil},
 		"unreadable": {"", errors.New("EIO")},
 	} {
-		p := newGuestPolicy(c.cmd, c.err, filepath.Join(dir, name), func() {})
+		p := newGuestPolicy(c.cmd, c.err, filepath.Join(dir, name), func(*policy.GuestDoc, bool) error { return nil })
 		if !p.enforced {
 			t.Errorf("%s: not enforced", name)
 		}
