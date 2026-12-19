@@ -9,9 +9,10 @@ certificates dockerd uses, and a few switches.
 > and CA certificates dockerd uses with it, and `BlockImageLoad` are enforced inside the
 > VM, whatever the user changes in hyperbutler's files and settings on Windows. Docker
 > itself can give a container root in the VM, and a user who sets out to do that can
-> undo them. The other policies are applied by the program the user runs: they keep
-> honest users on the approved path, and do **not** stop a user who means to get
-> around them. See [What is enforced](#what-is-enforced).
+> undo them. `DisableSandbox` is enforced by the broker service, which starts the VMs.
+> The other policies are applied by the program the user runs: they keep honest users on
+> the approved path, and do **not** stop a user who means to get around them. See
+> [What is enforced](#what-is-enforced).
 
 ## Install the template
 
@@ -43,7 +44,7 @@ sets nothing of their own. Only HKLM is read; per-user policy is ignored.
 | `ProxyNoProxy` | string | yes | Proxy exceptions (`proxy.noProxy`), comma separated. |
 | `ImportWindowsCA` | DWORD 0/1 | yes | Trust the Windows root certificate store in dockerd (`ca.import`). |
 | `BlockImageLoad` | DWORD 0/1 | no | Refuse `docker load` and `docker import`. This also turns off copying images from Docker Desktop (`hyperbutler import`) and `docker buildx build --load` with a container builder, which use `docker load`. API clients that send a pull as an HTML form are refused, and so are API requests with more than 4 MiB of JSON. |
-| `DisableSandbox` | DWORD 0/1 | no | Refuse the `hyperbutler sandbox` commands. |
+| `DisableSandbox` | DWORD 0/1 | no | Refuse the `hyperbutler sandbox` commands. The broker service also refuses to start a sandbox session. One that already runs goes on until it stops. |
 | `DisableUpdateCheck` | DWORD 0/1 | yes | Do not check GitHub for new releases (`updateCheck`). |
 
 A list is written the way the ADMX writes it: a DWORD of the policy's name, `1`
@@ -109,15 +110,18 @@ with another policy.
 ## What is enforced
 
 The registry allow-list with its locks, and `BlockImageLoad`, are enforced in the VM.
-Every other policy is applied in hyperbutler.exe, which runs as the user. `hyperbutler doctor` warns when the
-VM does not enforce, for example with an older broker service.
+`DisableSandbox` is enforced in the broker service, which reads the policy itself each
+time it is asked to start a sandbox session. Every other policy is applied in
+hyperbutler.exe, which runs as the user. `hyperbutler doctor` warns when the VM does not
+enforce, for example with an older broker service, which does not enforce
+`DisableSandbox` either.
 
 | Who | Effect of the policy |
 |---|---|
 | A user who uses `docker` and hyperbutler normally | The policy holds: pulls from other registries, `docker load`, held settings and the sandbox are refused with a message naming the policy. |
 | Any user running `docker build` | `FROM` and `ADD <url>` reach only allowed registries and hosts. What a `RUN` step downloads, a tarball in the build context and `docker commit` can still make an image, also under `BlockImageLoad`: these policies control registries, load and import, not where image content comes from. |
-| A user who edits hyperbutler's files (settings, the engine's state), or pulls through another Docker client | The allow-list and `BlockImageLoad` hold, except for `runtimes` in `daemon.json` (next row). One gap is known: a client written for it can hide a `docker import` from a URL from `BlockImageLoad`; with the allow-list, only from an allowed host. The proxy values without an allow-list, `DisableSandbox` and `DisableUpdateCheck` can be got around. |
-| A user who gets root in the VM on purpose | Can get around it. Docker allows this in several ways: `--privileged`, added capabilities with `--network=host`, `--pid=host`, a bind mount of the VM's own folders (such as `-v /run:/x`), or a custom runtime in `daemon.json`. |
+| A user who edits hyperbutler's files (settings, the engine's state), or pulls through another Docker client | `DisableSandbox` holds. The allow-list and `BlockImageLoad` hold, except for `runtimes` in `daemon.json` (next row). One gap is known: a client written for it can hide a `docker import` from a URL from `BlockImageLoad`; with the allow-list, only from an allowed host. The proxy values without an allow-list and `DisableUpdateCheck` can be got around. |
+| A user who gets root in the VM on purpose | Can get around the policies the VM enforces. Docker allows this in several ways: `--privileged`, added capabilities with `--network=host`, `--pid=host`, a bind mount of the VM's own folders (such as `-v /run:/x`), or a custom runtime in `daemon.json`. |
 | A member of Hyper-V Administrators | Can run any VM without hyperbutler. `hyperbutler doctor` warns about this when a mandatory policy is set. Remove users from the group (the installer's broker service does not need it). |
 | An administrator of the PC | Can change the policy itself. Out of scope. |
 
