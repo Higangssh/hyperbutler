@@ -680,7 +680,7 @@ their sources go into the bundle like every other origin.
   1.4.4 brought the workaround for the cgroup v2 kernel bug that "Versions" above lists as
   missing. Upstream's docker-engine 29.10.1 (2026-11-24) and 29.10.2 (2026-12-10) fix
   vulnerabilities, and Alpine v3.24 has neither yet. That is past the 7 days of the revisit
-  rule below, so it has to be settled before v0.4.0.
+  rule above, so it has to be settled before v0.4.0.
 - `build.ps1` now checks signatures too, on every build: after the SHA-256 pins it streams
   the lock, the pinned files and `fetch-verify.sh` into the digest-pinned Alpine container
   (`--network=none`), which runs the CI check (`apk verify`, `.PKGINFO` name) and returns

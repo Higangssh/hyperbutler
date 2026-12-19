@@ -57,7 +57,7 @@ file usr/bin/containerd ${CONTAINERD}/usr/bin/containerd 0755
 file usr/bin/containerd-shim-runc-v2 ${CONTAINERD}/usr/bin/containerd-shim-runc-v2 0755
 file usr/bin/runc ${RUNC}/usr/bin/runc 0755
 file usr/bin/docker-init ${TINI}/sbin/tini-static 0755
-file usr/lib/libseccomp.so.2 ${SECCOMP}/usr/lib/libseccomp.so.2.6.1 0755
+file usr/lib/libseccomp.so.2 ${SECCOMP}/usr/lib/libseccomp.so.2.6.2 0755
 
 # iptables, nft backend (xtables-nft-multi), for the rules dockerd's embedded DNS server
 # needs in each container's network namespace: DNAT and SNAT on udp and tcp port 53, in
