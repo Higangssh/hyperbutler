@@ -20,8 +20,8 @@ import (
 // document is installed only when its hash is that one. With a hash on the command
 // line dockerd does not start until the document is installed (readyGate).
 //
-// Installing it starts the registry gate and locks dockerd's settings (locks.go). The
-// load and import check in the API relay is not done yet.
+// Installing it starts the registry gate and the image load check (authz.go) and locks
+// dockerd's settings (locks.go).
 type guestPolicy struct {
 	// enforced is set when the command line carries policy.CmdlineKey at all, even a
 	// malformed one: then want is zero, nothing matches, and dockerd never starts.

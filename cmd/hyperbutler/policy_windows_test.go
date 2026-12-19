@@ -48,7 +48,7 @@ func TestPolicyChecks(t *testing.T) {
 	// The same digest, no member, nothing broken: only the summary.
 	ok := &policy.Policy{Mandatory: policy.Values{BlockImageLoad: policy.Bool{Set: true, V: true}}}
 	cs = policyChecks(ok, false, &engine.State{Phase: engine.PhaseRunning, PolicyDigest: ok.Digest()})
-	if len(cs) != 1 || cs[0].Status != doctorInfo {
+	if len(cs) != 1 || cs[0].Status != doctorInfo || !strings.Contains(cs[0].Summary, "the VM enforces BlockImageLoad;") {
 		t.Errorf("%+v", cs)
 	}
 	// With an allow-list the VM enforces, and the user's own CA certificates are out.

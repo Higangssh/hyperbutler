@@ -110,6 +110,46 @@ func WithDefault(b []byte, key string, value json.RawMessage) ([]byte, error) {
 	return out, nil
 }
 
+// WithFirst returns the daemon.json b (nil: none) with the string first at the head of
+// the list key, before what b has there. b must have passed Check, so it has key at most
+// once. Other keys keep their values, not their order.
+func WithFirst(b []byte, key, first string) ([]byte, error) {
+	top := map[string]json.RawMessage{}
+	if b != nil {
+		if err := json.Unmarshal(b, &top); err != nil {
+			return nil, err
+		}
+	}
+	name := key
+	for n := range top {
+		if fold(n) == fold(key) {
+			name = n
+		}
+	}
+	var list []string
+	if v, ok := top[name]; ok {
+		if err := json.Unmarshal(v, &list); err != nil {
+			return nil, &Error{Key: name, Msg: fmt.Sprintf("daemon.json: %q is not a list of strings", name)}
+		}
+	}
+	v, err := json.Marshal(append([]string{first}, list...))
+	if err != nil {
+		return nil, err
+	}
+	if top == nil { // b is null
+		top = map[string]json.RawMessage{}
+	}
+	top[name] = v
+	out, err := json.Marshal(top)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > MaxSize {
+		return nil, &Error{Msg: fmt.Sprintf("daemon.json is %d bytes with hyperbutler's keys; the limit is %d", len(out), MaxSize)}
+	}
+	return out, nil
+}
+
 // sameList reports whether a and b are the same JSON list of strings. null is neither a
 // list (dockerd would take it for an unset key) nor a string.
 func sameList(a, b json.RawMessage) bool {

@@ -96,8 +96,8 @@ The broker is the trusted reader, and the guest image is the trusted enforcer.
     dockerd, and the BuildKit inside dockerd, must use. An nftables rule lets dockerd's
     cgroup reach the network only through the gate. This covers pull, implicit pulls by
     `run`/`create`, build `FROM`, and push. The idea is Rancher's.
-  - The agent's Docker API relay refuses `POST /images/load` and `/images/create?fromSrc=`
-    (import) when the policy blocks them.
+  - The guest refuses `POST /images/load` and `/images/create?fromSrc=` (import) when the
+    policy blocks them.
 - **Features.** The broker refuses to boot a sandbox VM when the policy turns the sandbox
   off. The client refuses MCP, Docker Desktop import and the update check. That part stays
   advisory, and is documented as such: those tools are only API clients, and the API stays
@@ -265,15 +265,25 @@ rather than fail mid-copy); its volumes go through the API like any client's.
     redirects to `*.pkg.dev`, where anyone can publish.
   - A refused connection names the policy in dockerd's error.
   - `ADD <url>` to a host that is not listed fails, which is intended.
-- **Load and import.** `BlockImageLoad` is enforced in the guest agent's API relay. That is
-  a new HTTP parser in a deny role, so it fails closed:
-  - With the policy set, a request head it cannot follow closes the connection. The host
-    proxy's raw-copy fallback is safe for a rewrite but would be a bypass for a deny.
-  - It matches the way dockerd routes requests: the version prefix, path cleaning, decoded
-    query keys, and an empty `fromSrc`.
-  - It gets a fuzz target and a differential test against dockerd's router.
-  - `docker buildx build --load` uses the same endpoint and stops working, which the docs
-    say.
+- **Load and import.** With `BlockImageLoad`, `hyperbutlerd` is dockerd's authorization
+  plugin (`authorization-plugins`). dockerd asks it about each API request and refuses
+  `POST /images/load`, and `POST /images/create` without a `fromImage`.
+  - This replaces the planned check in the guest agent's API relay. The relay copies bytes.
+    A check there would be an HTTP/1, h2c and upgrade parser in a deny role, and it would
+    not see a container that has the Docker socket mounted. dockerd asks its plugin after
+    its own parsing and routing, whoever sent the request.
+  - It fails closed. The policy puts the plugin first in `daemon.json`, before any of the
+    user's. dockerd does not start without it, refuses every request while it does not
+    answer, and the VM powers off if it stops serving. A request it cannot read is refused.
+  - dockerd looks a plugin up among the installed ones (`docker plugin`) first, so the name
+    has upper-case letters, which theirs cannot have.
+  - **A known gap.** dockerd reads a form in the body of `/images/create` before the query,
+    but does not show it to plugins. The check refuses the form's media type. dockerd shows
+    the last of several `Content-Type` headers and reads the first, so a client written for
+    it can still import from a URL. `FROM scratch` with `ADD rootfs.tar /` gives the same
+    with no tricks (see "What it does not stop").
+  - `docker buildx build --load` with a container builder uses the same endpoint and stops
+    working, which the docs say.
 - **Sandbox.** With `DisableSandbox` set, the broker refuses sandbox VMs.
 
 #### Phase 2 wire interface

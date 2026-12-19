@@ -21,6 +21,7 @@ func strs(s ...string) *[]string { v := append([]string{}, s...); return &v }
 func TestLocksDaemonJSON(t *testing.T) {
 	gated := &locks{doc: &policy.GuestDoc{Allow: strs("docker.io"), Insecure: strs("reg.corp:5000")}}
 	withDNS := &locks{doc: &policy.GuestDoc{Allow: strs("docker.io")}, dns: netip.MustParseAddr("192.168.127.1")}
+	noLoad := &locks{doc: &policy.GuestDoc{BlockImageLoad: true}}
 	mirrorsOnly := &locks{doc: &policy.GuestDoc{Mirrors: strs("https://m.corp")}}
 	for _, tt := range []struct {
 		name string
@@ -29,7 +30,14 @@ func TestLocksDaemonJSON(t *testing.T) {
 		want string // "": refused
 	}{
 		{"no policy", nil, `{"registry-mirrors":["https://x"]}`, `{"registry-mirrors":["https://x"]}`},
-		{"nothing to lock", &locks{doc: &policy.GuestDoc{BlockImageLoad: true}}, `{"registry-mirrors":["https://x"]}`, `{"registry-mirrors":["https://x"]}`},
+		{"no load", noLoad, ``, `{"authorization-plugins":["HyperbutlerPolicy"]}`},
+		{"no load, the user's plugins", noLoad, `{"debug":true,"Authorization-Plugins":["opa"]}`, `{"debug":true,"Authorization-Plugins":["HyperbutlerPolicy","opa"]}`},
+		{"no load, an empty list", noLoad, `{"authorization-plugins":null}`, `{"authorization-plugins":["HyperbutlerPolicy"]}`},
+		{"no load, plugins twice", noLoad, `{"authorization-plugins":["a"],"Authorization-Plugins":[]}`, ""},
+		{"no load, not a list", noLoad, `{"authorization-plugins":"opa"}`, ""},
+		{"no load, with an allow-list", &locks{doc: &policy.GuestDoc{Allow: strs("docker.io"), BlockImageLoad: true}, dns: netip.MustParseAddr("192.168.127.1")}, ``,
+			`{"registry-mirrors":[],"insecure-registries":[],"dns":["192.168.127.1"],"authorization-plugins":["HyperbutlerPolicy"]}`},
+		{"nothing to lock", &locks{doc: &policy.GuestDoc{Proxy: &policy.GuestProxy{}}}, `{"registry-mirrors":["https://x"]}`, `{"registry-mirrors":["https://x"]}`},
 		{"no file", gated, ``, `{"registry-mirrors":[],"insecure-registries":["reg.corp:5000"]}`},
 		{"the host's merge", gated, `{"debug":true,"registry-mirrors":[],"insecure-registries":["reg.corp:5000"]}`, `{"debug":true,"registry-mirrors":[],"insecure-registries":["reg.corp:5000"]}`},
 		{"keys left out", gated, `{"debug":true}`, `{"debug":true,"registry-mirrors":[],"insecure-registries":["reg.corp:5000"]}`},
@@ -208,10 +216,11 @@ func TestInitHasTheGate(t *testing.T) {
 // (which matches keys without regard to case, the last one winning) the policy's values.
 func FuzzLocksDaemonJSON(f *testing.F) {
 	for _, s := range []string{"", "{}", `{"registry-mirrors":["https://evil"]}`, `{"insecure-registries":["reg.corp:5000"]}`,
-		`{"Insecure-registrieſ":[]}`, `{"debug":true,"registry-mirrors":[],"Registry-Mirrors":["x"]}`, `{"proxies":{}}`} {
+		`{"Insecure-registrieſ":[]}`, `{"debug":true,"registry-mirrors":[],"Registry-Mirrors":["x"]}`, `{"proxies":{}}`,
+		`{"authorization-plugins":["x"]}`, `{"authorization-pluginſ":["x"]}`} {
 		f.Add([]byte(s))
 	}
-	l := &locks{doc: &policy.GuestDoc{Allow: strs("docker.io"), Insecure: strs("reg.corp:5000")}}
+	l := &locks{doc: &policy.GuestDoc{Allow: strs("docker.io"), Insecure: strs("reg.corp:5000"), BlockImageLoad: true}}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		out, err := l.daemonJSON(b)
 		if err != nil {
@@ -221,11 +230,13 @@ func FuzzLocksDaemonJSON(f *testing.F) {
 			Mirrors  []string        `json:"registry-mirrors"`
 			Insecure []string        `json:"insecure-registries"`
 			Proxies  json.RawMessage `json:"proxies"`
+			Authz    []string        `json:"authorization-plugins"`
 		}
 		if err := json.Unmarshal(out, &c); err != nil {
 			t.Fatalf("%q: %v", out, err)
 		}
-		if len(c.Mirrors) != 0 || !slices.Equal(c.Insecure, []string{"reg.corp:5000"}) || c.Proxies != nil {
+		if len(c.Mirrors) != 0 || !slices.Equal(c.Insecure, []string{"reg.corp:5000"}) || c.Proxies != nil ||
+			len(c.Authz) == 0 || c.Authz[0] != authzName {
 			t.Fatalf("%q gives %+v", b, c)
 		}
 	})

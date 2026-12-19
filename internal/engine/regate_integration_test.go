@@ -39,10 +39,7 @@ import (
 // It needs a guest image built from this tree (HYPERBUTLER_TEST_IMAGE_DIR), HCS access,
 // a docker CLI on PATH and the internet. Last run on Windows 11 Home 26300.
 func TestHCSRegistryGate(t *testing.T) {
-	image := os.Getenv("HYPERBUTLER_TEST_IMAGE_DIR")
-	if os.Getenv("HYPERBUTLER_TEST_HCS") != "1" || image == "" {
-		t.Skip("set HYPERBUTLER_TEST_HCS=1 and HYPERBUTLER_TEST_IMAGE_DIR to boot a VM")
-	}
+	image := policyTestImage(t)
 	allow := []string{"docker.io", "ghcr.io", "quay.io", "mcr.microsoft.com", "public.ecr.aws", spoofed, "localhost:5001"}
 	// Any insecure registry makes dockerd look every registry's name up (see spoofed).
 	insecure := []string{"10.99.0.0/16"}
@@ -59,80 +56,13 @@ func TestHCSRegistryGate(t *testing.T) {
 	if err := (&dockerenv.Doc{CACerts: userCA}).Validate(); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	l := Layout{Home: dir, Data: filepath.Join(dir, "data")}
-	if err := os.MkdirAll(l.Data, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	pipe := fmt.Sprintf(`\\.\pipe\hyperbutler-regate-test-%d`, os.Getpid())
-	con := &syncBuffer{}
-	log := slog.New(slog.NewTextHandler(con, nil))
 	p := &policy.Policy{}
 	p.Mandatory.RegistryAllowList = policy.List{Set: true, V: allow}
 	p.Mandatory.InsecureRegistries = policy.List{Set: true, V: insecure}
-	dc := &DaemonConfig{Layout: l, GuestSubnet: netstack.DefaultSubnet, Log: log, Policy: DaemonPolicy(p),
-		// The guest must give dockerd neither: NO_PROXY=*, and a CA of the user's, here the
-		// spoofed registry's certificate itself.
-		Env: func() (*dockerenv.Doc, EnvState) {
-			return &dockerenv.Doc{NoProxy: "*", CACerts: userCA}, EnvState{}
-		}}
-	ctx, cancel := context.WithCancel(context.Background())
-	ready, ended := make(chan struct{}), make(chan error, 1)
-	go func() {
-		ended <- Run(ctx, Config{Image: filepath.Join(image, "image.json"), Pipe: pipe, MemoryMB: 3072, Disk: l, DiskSize: 64 << 30,
-			Net: NetConfig{AutoPublish: true, NoDiag: true, HostGateway: &netstack.HostGateway{Enabled: true}}, DaemonConfig: dc,
-			ConsoleLog: con, Logger: log, testPolicyDoc: doc,
-			OnReady: func(context.Context, *Running) error { close(ready); return nil }})
-	}()
-	defer func() {
-		cancel()
-		if err := <-ended; err != nil {
-			t.Errorf("engine: %v", err)
-		}
-		if t.Failed() {
-			t.Logf("engine and guest console:\n%s", con.String())
-		}
-	}()
-	select {
-	case <-ready:
-	case err := <-ended:
-		ended <- nil
-		t.Fatalf("engine: %v", err)
-	case <-time.After(2 * time.Minute):
-		t.Fatal("not ready")
-	}
-
-	cfg := t.TempDir()
-	docker := func(stdin string, args ...string) (string, error) {
-		c, cancel := context.WithTimeout(ctx, 4*time.Minute)
-		defer cancel()
-		cmd := exec.CommandContext(c, "docker", args...)
-		cmd.Env = append(os.Environ(), "DOCKER_HOST=npipe:////./pipe/"+strings.TrimPrefix(pipe, `\\.\pipe\`), "DOCKER_CONTEXT=", "DOCKER_CONFIG="+cfg, "DOCKER_BUILDKIT=1")
-		cmd.Stdin = strings.NewReader(stdin)
-		b, err := cmd.CombinedOutput()
-		return string(b), err
-	}
-	// Some Windows setups keep buildx outside the CLI's default folders.
-	if pl := os.Getenv("HYPERBUTLER_TEST_CLI_PLUGINS"); pl != "" {
-		if err := os.WriteFile(filepath.Join(cfg, "config.json"), fmt.Appendf(nil, `{"cliPluginsExtraDirs":[%q]}`, pl), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ok := func(name, stdin string, args ...string) string {
-		t.Helper()
-		out, err := docker(stdin, args...)
-		if err != nil {
-			t.Errorf("%s: %v\n%s", name, err, out)
-		}
-		return strings.TrimSpace(out)
-	}
-	refused := func(name, want, stdin string, args ...string) {
-		t.Helper()
-		out, err := docker(stdin, args...)
-		if err == nil || !strings.Contains(out, want) {
-			t.Errorf("%s: err=%v, want %q in:\n%s", name, err, want, out)
-		}
-	}
+	// The guest must give dockerd neither: NO_PROXY=*, and a CA of the user's, here the
+	// spoofed registry's certificate itself.
+	vm := bootPolicyVM(t, image, doc, p, &dockerenv.Doc{NoProxy: "*", CACerts: userCA})
+	ok, refused := vm.ok, vm.refused
 	const named = "is not allowed by your organization's policy (RegistryAllowList"
 
 	for _, ref := range []string{"alpine:3.20", "nginx:alpine", "ghcr.io/linuxcontainers/alpine:latest", "quay.io/podman/hello:latest",
@@ -245,4 +175,101 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// policyTestImage is the folder of the guest image the policy tests boot.
+func policyTestImage(t *testing.T) string {
+	t.Helper()
+	image := os.Getenv("HYPERBUTLER_TEST_IMAGE_DIR")
+	if os.Getenv("HYPERBUTLER_TEST_HCS") != "1" || image == "" {
+		t.Skip("set HYPERBUTLER_TEST_HCS=1 and HYPERBUTLER_TEST_IMAGE_DIR to boot a VM")
+	}
+	return image
+}
+
+// policyVM is a running engine whose VM has a policy document.
+type policyVM struct {
+	t      *testing.T
+	pipe   string
+	docker func(stdin string, args ...string) (string, error)
+}
+
+// bootPolicyVM runs an engine on image until the test ends. The VM has the policy
+// document doc; the engine gives dockerd p's daemon.json keys and the environment env,
+// and checks no request itself.
+func bootPolicyVM(t *testing.T, image string, doc []byte, p *policy.Policy, env *dockerenv.Doc) *policyVM {
+	t.Helper()
+	dir := t.TempDir()
+	l := Layout{Home: dir, Data: filepath.Join(dir, "data")}
+	if err := os.MkdirAll(l.Data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pipe := fmt.Sprintf(`\\.\pipe\hyperbutler-regate-test-%d`, os.Getpid())
+	con := &syncBuffer{}
+	log := slog.New(slog.NewTextHandler(con, nil))
+	dc := &DaemonConfig{Layout: l, GuestSubnet: netstack.DefaultSubnet, Log: log, Policy: DaemonPolicy(p),
+		Env: func() (*dockerenv.Doc, EnvState) { return env, EnvState{} }}
+	ctx, cancel := context.WithCancel(context.Background())
+	ready, ended := make(chan struct{}), make(chan error, 1)
+	go func() {
+		ended <- Run(ctx, Config{Image: filepath.Join(image, "image.json"), Pipe: pipe, MemoryMB: 3072, Disk: l, DiskSize: 64 << 30,
+			Net: NetConfig{AutoPublish: true, NoDiag: true, HostGateway: &netstack.HostGateway{Enabled: true}}, DaemonConfig: dc,
+			ConsoleLog: con, Logger: log, testPolicyDoc: doc,
+			OnReady: func(context.Context, *Running) error { close(ready); return nil }})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-ended; err != nil {
+			t.Errorf("engine: %v", err)
+		}
+		if t.Failed() {
+			t.Logf("engine and guest console:\n%s", con.String())
+		}
+	})
+	select {
+	case <-ready:
+	case err := <-ended:
+		ended <- nil
+		t.Fatalf("engine: %v", err)
+	case <-time.After(2 * time.Minute):
+		t.Fatal("not ready")
+	}
+
+	cfg := t.TempDir()
+	vm := &policyVM{t: t, pipe: pipe}
+	vm.docker = func(stdin string, args ...string) (string, error) {
+		c, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(c, "docker", args...)
+		cmd.Env = append(os.Environ(), "DOCKER_HOST=npipe:////./pipe/"+strings.TrimPrefix(pipe, `\\.\pipe\`), "DOCKER_CONTEXT=", "DOCKER_CONFIG="+cfg, "DOCKER_BUILDKIT=1")
+		cmd.Stdin = strings.NewReader(stdin)
+		b, err := cmd.CombinedOutput()
+		return string(b), err
+	}
+	// Some Windows setups keep buildx outside the CLI's default folders.
+	if pl := os.Getenv("HYPERBUTLER_TEST_CLI_PLUGINS"); pl != "" {
+		if err := os.WriteFile(filepath.Join(cfg, "config.json"), fmt.Appendf(nil, `{"cliPluginsExtraDirs":[%q]}`, pl), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return vm
+}
+
+// ok runs a docker command that must succeed and returns its output.
+func (vm *policyVM) ok(name, stdin string, args ...string) string {
+	vm.t.Helper()
+	out, err := vm.docker(stdin, args...)
+	if err != nil {
+		vm.t.Errorf("%s: %v\n%s", name, err, out)
+	}
+	return strings.TrimSpace(out)
+}
+
+// refused runs a docker command that must fail with want in its output.
+func (vm *policyVM) refused(name, want, stdin string, args ...string) {
+	vm.t.Helper()
+	out, err := vm.docker(stdin, args...)
+	if err == nil || !strings.Contains(out, want) {
+		vm.t.Errorf("%s: err=%v, want %q in:\n%s", name, err, want, out)
+	}
 }

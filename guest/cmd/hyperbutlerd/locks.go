@@ -40,7 +40,8 @@ func (l *locks) gated() bool { return l != nil && l.doc.Allow != nil }
 
 // daemonJSON returns the daemon.json dockerd gets for the host's b (empty: none): the
 // registry mirrors and insecure registries are the policy's, and with an allow-list
-// there are none but the policy's. A b that says otherwise, or that sets a key
+// there are none but the policy's. With BlockImageLoad, hyperbutlerd is the first
+// authorization plugin, before any of the user's. A b that says otherwise, or that sets a key
 // hyperbutler owns (proxies would go around the gate), is refused, as the host's own
 // check refuses it: only a changed client sends one.
 func (l *locks) daemonJSON(b []byte) ([]byte, error) {
@@ -60,13 +61,16 @@ func (l *locks) daemonJSON(b []byte) ([]byte, error) {
 	}
 	add("registry-mirrors", policy.NameRegistryMirrors, l.doc.Mirrors)
 	add("insecure-registries", policy.NameInsecureRegistries, l.doc.Insecure)
-	if len(keys) == 0 {
+	if len(keys) == 0 && !l.doc.BlockImageLoad {
 		return b, nil
 	}
 	if len(b) == 0 {
 		b = nil
 	}
 	b, err := daemoncfg.Lock(b, keys)
+	if err == nil && l.doc.BlockImageLoad {
+		b, err = daemoncfg.WithFirst(b, "authorization-plugins", authzName)
+	}
 	if err != nil || !l.gated() || !l.dns.IsValid() {
 		return b, err
 	}

@@ -263,7 +263,8 @@ func newDaemon(o options) (*daemon, error) {
 			d.features |= guestctl.FeatureDockerdEnv
 		}
 		// Without the registry gate dockerd must not go on: its rules stay, but another
-		// process could take the gate's port.
+		// process could take the gate's port. The same goes for the image load check and
+		// its socket.
 		gateFailed := func(err error) {
 			log.Printf("%v; powering off", err)
 			_ = unix.Kill(pid, unix.SIGTERM)
@@ -274,6 +275,11 @@ func newDaemon(o options) (*daemon, error) {
 			if doc.Allow != nil {
 				var err error
 				if g, err = startGate(doc, l.dns, o.cgroupRoot, filepath.Join(dir, "dockerd.cgroup"), gateFailed); err != nil {
+					return err
+				}
+			}
+			if doc.BlockImageLoad {
+				if err := startAuthz(authzSocket, gateFailed); err != nil {
 					return err
 				}
 			}

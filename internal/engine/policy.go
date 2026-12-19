@@ -108,7 +108,8 @@ var (
 // PolicyAdmit returns the Docker API proxy's request check for p (REQ-POL-002, -004,
 // phase 1), or nil when p restricts nothing the proxy sees. It refuses pulls and pushes
 // of registries the allow-list leaves out, and image load and import under
-// BlockImageLoad. Builds pull inside dockerd and are not seen (phase 2 covers them).
+// BlockImageLoad. The guest enforces both, builds included (ADR 0013, phase 2); this
+// check answers sooner, and is all there is with a broker that predates phase 2.
 func PolicyAdmit(p *policy.Policy) func(*http.Request) error {
 	if p == nil || !p.Mandatory.RegistryAllowList.Set && !p.Mandatory.BlockImageLoad.V {
 		return nil

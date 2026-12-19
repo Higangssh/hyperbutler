@@ -63,8 +63,15 @@ func policyChecks(p *policy.Policy, member bool, st *engine.State) []DoctorCheck
 	gated := p.Mandatory.RegistryAllowList.Set
 	if names := policyNames(p); len(names) > 0 {
 		how := "hyperbutler applies it itself; it does not stop a user who edits its files or uses another Docker client (docs/policy.md)"
+		var vm []string
 		if gated {
-			how = "the VM enforces RegistryAllowList, with the mirrors, insecure registries and CA certificates dockerd uses; hyperbutler applies the rest itself (docs/policy.md)"
+			vm = append(vm, "RegistryAllowList, with the mirrors, insecure registries and CA certificates dockerd uses")
+		}
+		if p.Mandatory.BlockImageLoad.V {
+			vm = append(vm, "BlockImageLoad")
+		}
+		if len(vm) > 0 {
+			how = "the VM enforces " + strings.Join(vm, ", and ") + "; hyperbutler applies the rest itself (docs/policy.md)"
 		}
 		out = append(out, DoctorCheck{ID: "policy", Status: doctorInfo,
 			Summary: fmt.Sprintf(`managed policy in force (HKLM\%s): %s. %s`,
