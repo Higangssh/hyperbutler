@@ -5,6 +5,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/Higangssh/hyperbutler/internal/broker"
 	"github.com/Higangssh/hyperbutler/internal/vm"
 )
 
@@ -121,6 +123,72 @@ type dataDisk struct {
 	// metadata allocation it had when it was created. Only then may the guest format it
 	// (it checks for zeros and for a file system too).
 	blank bool
+	// replay is what replayDiskLog did for an existing disk.
+	replay replayResult
+}
+
+// replayResult is the outcome of replayDiskLog: no log, a replayed one, or err.
+type replayResult struct {
+	done bool
+	err  error
+}
+
+// replayDiskLog empties the log a power loss (or a crash of Windows) left in the disk at
+// path, as this user. The broker service refuses a disk with a log (ADR 0004, "Differencing
+// data disks"), so without this every start after a power loss would fail. A disk
+// someone holds open is tried for a second and then left alone: it can be the VM of an
+// engine that was killed, which the start ends. The caller goes on after an error; the
+// broker judges the disk.
+func replayDiskLog(path string) replayResult {
+	if !pendingLog(path) {
+		return replayResult{}
+	}
+	var err error
+	for i := 0; i < 5; i++ {
+		if i > 0 {
+			time.Sleep(250 * time.Millisecond)
+		}
+		if err = vm.ReplayVHDXLog(path); err == nil {
+			return replayResult{done: true}
+		}
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			break
+		}
+		if !pendingLog(path) {
+			return replayResult{} // its holder closed it cleanly
+		}
+	}
+	return replayResult{err: err}
+}
+
+// log says on l what happened to the log of the disk at path.
+func (r replayResult) log(l *slog.Logger, path string) {
+	switch {
+	case r.err != nil:
+		l.Warn("the disk was not closed cleanly and its log could not be replayed", "disk", path, "err", r.err)
+	case r.done:
+		l.Info("the disk was not closed cleanly (a power loss, or Windows stopped); replayed its log", "disk", path)
+	}
+}
+
+// pendingLog reports whether the VHDX at path has a log to replay. An unreadable file
+// has none here: the checks after this one say what is wrong with it.
+func pendingLog(path string) bool {
+	if _, err := vm.Usage(path); err != nil { // refuses reparse points
+		return false
+	}
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return false
+	}
+	f := os.NewFile(uintptr(h), path)
+	defer func() { _ = f.Close() }()
+	return errors.Is(broker.CheckPendingLog(f), broker.ErrPendingLog)
 }
 
 // prepareDisk returns the data disk of layout l, creating a blank one of size bytes on
@@ -198,6 +266,10 @@ func prepareDisk(l Layout, size uint64) (*dataDisk, error) {
 }
 
 func checkDisk(path string, meta *DiskMeta, created bool) (*dataDisk, error) {
+	var replay replayResult
+	if !created {
+		replay = replayDiskLog(path)
+	}
 	u, err := vm.Usage(path) // refuses reparse points
 	if err != nil {
 		return nil, codeErr(CodeDataDisk, err)
@@ -205,5 +277,5 @@ func checkDisk(path string, meta *DiskMeta, created bool) (*dataDisk, error) {
 	if !u.Sparse {
 		return nil, codeErr(CodeDataDisk, fmt.Errorf("%s is not a sparse file, so freed space could not go back to the host", path))
 	}
-	return &dataDisk{path: path, meta: meta, created: created, blank: u.Allocated <= meta.MetadataBytes}, nil
+	return &dataDisk{path: path, meta: meta, created: created, blank: u.Allocated <= meta.MetadataBytes, replay: replay}, nil
 }

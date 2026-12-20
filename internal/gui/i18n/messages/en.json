@@ -328,6 +328,7 @@
   "doctor.credential-helper.some#other": "All {n} credential helpers docker uses are installed.",
   "doctor.other-engines.none": "No other Docker engine is running.",
   "doctor.data-dir.ok": "The broker service accepts the data folder {dir}.",
+  "doctor.data-dir.pendingLog": "The data disk was not closed cleanly. The next start repairs it and keeps what is in it.",
   "doctor.data-dir.refused": "The broker service refuses the data folder {dir}: {reason}.",
   "doctor.data-dir.unknown": "Cannot check the data folder: {detail}",
   "doctor.other-engines.some": "Another Docker engine is running: {list}. docker reaches whichever context is selected, and the engines share this PC's ports.",

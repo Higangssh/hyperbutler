@@ -126,16 +126,16 @@ func runDoctor(in *install) DoctorJSON {
 		add(c)
 	}
 	add(bc)
+	up, _ := in.running()
 	if viaBroker || bc.Msg == "doctor.broker.stopped" {
 		if c, ok := redirectCheck(in.l.Home, in.l.Data); ok {
 			add(c)
-		} else if c, ok := dataDirCheck(in.l.Data); ok {
+		} else if c, ok := dataDirCheck(in.l.Data, up); ok {
 			add(c)
 		}
 	}
 
 	st, _ := engine.LoadState(in.l)
-	up, _ := in.running()
 	pipe := transport.DefaultPipeName
 	if in.settings != nil {
 		pipe = in.settings.PipeName()
@@ -430,11 +430,18 @@ func fixDataDir(in *install, w io.Writer) {
 	case !ok:
 		_, _ = fmt.Fprintf(w, "doctor --fix: %v\n", before)
 		return
+	case de.PendingLog:
+		_, _ = fmt.Fprintf(w, "doctor --fix: the data disk was not closed cleanly; %s\n", de.Fix)
+		return
 	case !de.Fixable:
 		_, _ = fmt.Fprintf(w, "doctor --fix: cannot fix %s: %s; %s\n", dir, de.Reason, de.Fix)
 		return
 	}
-	if err := engine.FixBrokerDataDir(dir); err != nil {
+	err := engine.FixBrokerDataDir(dir)
+	if de, ok := engine.IsDataDirError(err); ok && de.PendingLog {
+		err = nil // the folder is fixed; the next start replays the log
+	}
+	if err != nil {
 		_, _ = fmt.Fprintf(w, "doctor --fix: %v\n", err)
 		return
 	}
@@ -444,17 +451,27 @@ func fixDataDir(in *install, w io.Writer) {
 
 // dataDirCheck runs the broker service's data directory check (ADR 0004 rule 2) on dir,
 // so a folder it would refuse is named with its fix before start fails on it. A folder
-// that does not exist yet is skipped: hyperbutler makes it as the service wants it.
-func dataDirCheck(dir string) (DoctorCheck, bool) {
+// that does not exist yet is skipped: hyperbutler makes it as the service wants it. The
+// disk of a running VM always has a pending log, and the next start replays one that a
+// power loss left, so neither is a refusal.
+func dataDirCheck(dir string, up bool) (DoctorCheck, bool) {
 	if _, err := os.Lstat(dir); err != nil {
 		return DoctorCheck{}, false
 	}
 	err := engine.CheckBrokerDataDir(dir)
+	de, refused := engine.IsDataDirError(err)
+	if refused && de.PendingLog {
+		if !up {
+			return DoctorCheck{ID: "data-dir", Status: doctorInfo, Summary: "the data disk was not closed cleanly; hyperbutler start repairs it and keeps what is in it",
+				Msg: "doctor.data-dir.pendingLog"}, true
+		}
+		err, refused = nil, false
+	}
 	if err == nil {
 		return DoctorCheck{ID: "data-dir", Status: doctorOK, Summary: "the broker service accepts the data directory " + dir,
 			Msg: "doctor.data-dir.ok", Args: msgArgs("dir", dir)}, true
 	}
-	if de, ok := engine.IsDataDirError(err); ok {
+	if refused {
 		return DoctorCheck{ID: "data-dir", Status: doctorFail, Summary: "the broker service refuses the data directory " + dir + ": " + de.Reason,
 			Fix: de.Fix, Msg: "doctor.data-dir.refused", FixMsg: "doctor.fix.dataDir",
 			Args: msgArgs("dir", dir, "reason", de.Reason, "fix", de.Fix)}, true

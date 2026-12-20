@@ -312,6 +312,7 @@
   "doctor.credential-helper.some#other": "docker が使用する資格情報ヘルパー {n} 個はすべてインストールされています。",
   "doctor.other-engines.none": "ほかの Docker エンジンは稼働していません。",
   "doctor.data-dir.ok": "ブローカー サービスはデータ フォルダー {dir} を受け付けます。",
+  "doctor.data-dir.pendingLog": "データ ディスクが正常に閉じられませんでした。次回の起動時に修復し、中身はそのまま残します。",
   "doctor.data-dir.refused": "ブローカー サービスはデータ フォルダー {dir} を拒否しました: {reason}。",
   "doctor.data-dir.unknown": "データ フォルダーを確認できません: {detail}",
   "doctor.other-engines.some": "ほかの Docker エンジンが稼働しています: {list}。docker は選択中のコンテキストのエンジンに接続し、各エンジンはこの PC のポートを共有します。",

@@ -18,6 +18,7 @@ import (
 var (
 	modVirtdisk             = windows.NewLazySystemDLL("virtdisk.dll")
 	procCreateVirtualDisk   = modVirtdisk.NewProc("CreateVirtualDisk")
+	procOpenVirtualDisk     = modVirtdisk.NewProc("OpenVirtualDisk")
 	modKernel32             = windows.NewLazySystemDLL("kernel32.dll")
 	procGetCompressedFileSz = modKernel32.NewProc("GetCompressedFileSizeW")
 	procSetLastError        = modKernel32.NewProc("SetLastError")
@@ -27,6 +28,9 @@ const (
 	virtualStorageTypeVHDX    = 3
 	createVirtualDiskV2       = 2
 	createFlagNone            = 0
+	openVirtualDiskV2         = 2
+	openFlagNoParents         = 0x1
+	openFlagSparseAnyFS       = 0x400
 	vhdxLogicalSector         = 512
 	vhdxPhysicalSector        = 4096
 	fsctlSetSparse            = 0x000900C4
@@ -121,6 +125,43 @@ func CreateSparseVHDX(path string, size uint64) error {
 		return fmt.Errorf("vm: FSCTL_SET_SPARSE %s: %w", path, err)
 	}
 	return nil
+}
+
+// openParams mirrors OPEN_VIRTUAL_DISK_PARAMETERS with its Version2 member.
+type openParams struct {
+	Version        uint32
+	GetInfoOnly    int32
+	ReadOnly       int32
+	ResiliencyGUID windows.GUID
+}
+
+// ReplayVHDXLog opens the VHDX at path for writing and closes it, which has Windows
+// replay the log a power loss left in it. It needs no elevation, opens no parent of a
+// differencing disk, and fails with ERROR_SHARING_VIOLATION while a VM or another
+// program holds the disk.
+func ReplayVHDXLog(path string) error {
+	if err := modVirtdisk.Load(); err != nil {
+		return fmt.Errorf("vm: load virtdisk.dll: %w", err)
+	}
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	vst := virtualStorageType{DeviceID: virtualStorageTypeVHDX, VendorID: vendorMicrosoft}
+	params := openParams{Version: openVirtualDiskV2}
+	var h windows.Handle
+	r, _, _ := procOpenVirtualDisk.Call(
+		uintptr(unsafe.Pointer(&vst)),
+		uintptr(unsafe.Pointer(p)),
+		0, // VIRTUAL_DISK_ACCESS_NONE: required with version 2 parameters
+		openFlagNoParents|openFlagSparseAnyFS,
+		uintptr(unsafe.Pointer(&params)),
+		uintptr(unsafe.Pointer(&h)),
+	)
+	if r != 0 {
+		return fmt.Errorf("vm: OpenVirtualDisk %s: %w", path, windows.Errno(r))
+	}
+	return windows.CloseHandle(h)
 }
 
 // FileUsage is what a file costs the host volume.

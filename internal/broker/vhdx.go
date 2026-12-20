@@ -32,6 +32,15 @@ var (
 	crc32c = crc32.MakeTable(crc32.Castagnoli)
 )
 
+// ErrPendingLog is the caller-safe reason for a disk whose log was not replayed: one a
+// VM holds open, or one left by a power loss. Opening it once (vm.ReplayVHDXLog, which
+// the engine runs as the user before a start) empties the log.
+var ErrPendingLog = errors.New("has a pending VHDX log (it was not closed cleanly)")
+
+// CheckPendingLog returns ErrPendingLog if the VHDX r has a log to replay, nil if it has
+// none, and another error if r has no valid VHDX header.
+func CheckPendingLog(r io.ReaderAt) error { return vhdxNoPendingLog(r) }
+
 // errDifferencing is the caller-safe reason for a differencing disk.
 var errDifferencing = errors.New("is a differencing disk (it names a parent disk)")
 
@@ -129,7 +138,7 @@ func vhdxNoPendingLog(r io.ReaderAt) error {
 		return errors.New("has no valid VHDX header")
 	}
 	if !bytes.Equal(cur[48:64], make([]byte, 16)) {
-		return errors.New("has a pending VHDX log (it was not closed cleanly)")
+		return ErrPendingLog
 	}
 	return nil
 }

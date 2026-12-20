@@ -25,7 +25,10 @@ type DataDirError struct {
 	Dir, Reason, Fix string
 	// Fixable says FixBrokerDataDir can fix it (hyperbutler doctor --fix).
 	Fixable bool
-	Err     error
+	// PendingLog says the only problem is a disk log the next start replays; the disk of
+	// a running VM has one too.
+	PendingLog bool
+	Err        error
 }
 
 func (e *DataDirError) Error() string {
@@ -44,6 +47,7 @@ const (
 	fixOther  = "use a folder on a local NTFS drive that is not a link: hyperbutler delete, then hyperbutler start --data <a folder that does not exist yet>"
 	fixRoot   = "a drive's root cannot be the data folder: hyperbutler delete, then hyperbutler start --data <a folder on that drive>"
 	fixDisk   = "hyperbutler delete removes the data disk (and the images and containers in it); the next start makes a new one"
+	fixLog    = "hyperbutler start repairs it and keeps the images and containers in it; if the start fails with this, close the program that has the file open (a backup, a virus scan), or restart Windows, and start again"
 	fixEntry  = "move or delete it yourself, then hyperbutler doctor --fix again; or use a new folder: hyperbutler delete, then hyperbutler start --data <a folder that does not exist yet>"
 )
 
@@ -131,7 +135,7 @@ func checkBrokerDataDir(dir string, fix bool) error {
 		}
 		problem = &DataDirError{Dir: dir, Reason: reason, Fix: fixAccess, Fixable: true, Err: err}
 	} else if dp := checkDataDisk(h, sid); dp != nil {
-		problem = &DataDirError{Dir: dir, Reason: "its data disk " + dp.reason, Fix: fixDisk, Err: dp.err}
+		problem = diskError(dir, dp)
 		if aclReason(dp.reason) {
 			problem.Fix, problem.Fixable = fixAccess, true
 		}
@@ -183,9 +187,19 @@ func checkBrokerDataDir(dir string, fix bool) error {
 		return &DataDirError{Dir: dir, Reason: strings.TrimPrefix(err.Error(), "broker: data location: "), Fix: fixOther, Err: err}
 	}
 	if dp := checkDataDisk(h, sid); dp != nil {
-		return &DataDirError{Dir: dir, Reason: "its data disk " + dp.reason, Fix: fixDisk, Err: dp.err}
+		return diskError(dir, dp)
 	}
 	return nil
+}
+
+// diskError is the refusal for dp. A pending log is no damage, so its fix is never to
+// delete the disk: replayDiskLog empties it at the next start.
+func diskError(dir string, dp *diskProblem) *DataDirError {
+	e := &DataDirError{Dir: dir, Reason: "its data disk " + dp.reason, Fix: fixDisk, Err: dp.err}
+	if errors.Is(dp.err, broker.ErrPendingLog) {
+		e.Fix, e.PendingLog = fixLog, true
+	}
+	return e
 }
 
 // newEntries lists the tree below h again, through the held directory handles, and

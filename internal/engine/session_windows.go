@@ -224,6 +224,8 @@ func BootSession(ctx context.Context, c SessionConfig) (_ *SessionVM, err error)
 			disk: &dataDisk{path: SessionDiskPath(c.Layout, c.Slot), blank: c.DiskBlank}, step: step,
 		}
 	}
+	disk := SessionDiskPath(c.Layout, c.Slot)
+	replayDiskLog(disk).log(log, disk)
 	lease, info, err := provider.Boot(ctx, bs)
 	if err != nil {
 		return nil, err

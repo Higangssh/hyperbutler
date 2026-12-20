@@ -1356,6 +1356,9 @@ both answered:
   no log (LogGuid zero), and both region tables must be valid and name the same metadata
   region. Disks the engine creates pass, and so does one whose VM was terminated (HCS
   closes the log): a run that killed the engine mid-write started again with its images.
-  Open: a disk left with a log by a power loss is refused as "not closed cleanly" until
-  something replays its log as the user (opening it once with `OpenVirtualDisk`); the
-  engine does not do that yet.
+  A disk left with a log by a power loss was refused as "not closed cleanly" at every
+  start, with `hyperbutler delete` as the advice. Since 2026-12-20 the engine replays the
+  log as the user before it asks for the VM (`OpenVirtualDisk`, without parents;
+  `replayDiskLog`), for the data disk and a session's. The broker's check is unchanged.
+  Measured on Windows 11 Home 26300 with a copy of a disk taken while a container wrote
+  to it: v0.4.0-rc.1 refused it, and after the replay it started with its volumes.

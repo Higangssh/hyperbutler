@@ -368,6 +368,7 @@ func Run(ctx context.Context, cfg Config) (err error) {
 		if disk.created {
 			step("created data disk %s (%s, sparse, 1 MiB blocks)", disk.path, FormatSize(disk.meta.SizeBytes))
 		}
+		disk.replay.log(log, disk.path)
 		hp.disk, bs.BlankDisk = disk, disk.blank
 	}
 
