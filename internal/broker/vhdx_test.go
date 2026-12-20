@@ -84,6 +84,19 @@ func TestCheckVHDX(t *testing.T) {
 			t.Errorf("%s: %v, want a differencing disk", name, err)
 		}
 	}
+	// A pending log does not hide a parent the metadata already names, and a plain disk
+	// with one is refused as ErrPendingLog.
+	for name, parent := range map[string]bool{"plain": false, "differencing": true} {
+		b := testVHDX(parent, false)
+		setTestHeader(b, vhdxHeader2, 9, true)
+		want := ErrPendingLog
+		if parent {
+			want = errDifferencing
+		}
+		if err := checkVHDX(bytes.NewReader(b)); !errors.Is(err, want) {
+			t.Errorf("%s with a pending log: %v, want %v", name, err, want)
+		}
+	}
 	// The current header (the higher sequence number) decides; an older one with a log
 	// does not matter, a current one with a log is refused (the log would be replayed
 	// before the opener reads the metadata).

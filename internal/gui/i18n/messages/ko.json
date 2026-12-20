@@ -312,7 +312,7 @@
   "doctor.credential-helper.some#other": "docker가 쓰는 자격 증명 도우미 {n}개가 모두 설치돼 있어요.",
   "doctor.other-engines.none": "다른 Docker 엔진은 돌고 있지 않아요.",
   "doctor.data-dir.ok": "브로커 서비스가 데이터 폴더 {dir}를 받아들여요.",
-  "doctor.data-dir.pendingLog": "데이터 디스크가 정상적으로 닫히지 않았어요. 다음에 시작할 때 복구하고, 안에 있는 내용은 그대로 둬요.",
+  "doctor.data-dir.pendingLog": "데이터 디스크가 정상적으로 닫히지 않았어요. 다음에 시작할 때 Windows가 복구하고, 복구하지 못하면 알려 줘요.",
   "doctor.data-dir.refused": "브로커 서비스가 데이터 폴더 {dir}를 거부해요: {reason}.",
   "doctor.data-dir.unknown": "데이터 폴더를 확인하지 못했어요: {detail}",
   "doctor.other-engines.some": "다른 Docker 엔진이 돌고 있어요: {list}. docker는 선택된 컨텍스트로 연결되고, 두 엔진이 이 PC의 포트를 함께 써요.",

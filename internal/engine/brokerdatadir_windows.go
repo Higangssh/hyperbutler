@@ -47,7 +47,7 @@ const (
 	fixOther  = "use a folder on a local NTFS drive that is not a link: hyperbutler delete, then hyperbutler start --data <a folder that does not exist yet>"
 	fixRoot   = "a drive's root cannot be the data folder: hyperbutler delete, then hyperbutler start --data <a folder on that drive>"
 	fixDisk   = "hyperbutler delete removes the data disk (and the images and containers in it); the next start makes a new one"
-	fixLog    = "hyperbutler start repairs it and keeps the images and containers in it; if the start fails with this, close the program that has the file open (a backup, a virus scan), or restart Windows, and start again"
+	fixLog    = "hyperbutler start has Windows repair it; if the start fails with this, close the program that has the file open (a backup, a virus scan), or restart Windows, and start again"
 	fixEntry  = "move or delete it yourself, then hyperbutler doctor --fix again; or use a new folder: hyperbutler delete, then hyperbutler start --data <a folder that does not exist yet>"
 )
 
@@ -452,7 +452,7 @@ func isNotFound(err error) bool {
 
 // diskRuleReason reports whether reason is one of checkDiskInfo's.
 func diskRuleReason(reason string) bool {
-	for _, p := range []string{"is a reparse point", "is a directory", "is not a regular file", "is not on a local disk",
+	for _, p := range []string{"is a reparse point", "is a directory", "is not a regular file", "is not on a local disk", "is a differencing disk",
 		"has ", "is not owned by the caller", "DACL", "cannot read the DACL"} {
 		if strings.HasPrefix(reason, p) {
 			return true

@@ -133,6 +133,7 @@ type openParams struct {
 	GetInfoOnly    int32
 	ReadOnly       int32
 	ResiliencyGUID windows.GUID
+	_              windows.GUID // Version3's SnapshotId: the union's full size
 }
 
 // ReplayVHDXLog opens the VHDX at path for writing and closes it, which has Windows

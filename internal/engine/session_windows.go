@@ -225,10 +225,11 @@ func BootSession(ctx context.Context, c SessionConfig) (_ *SessionVM, err error)
 		}
 	}
 	disk := SessionDiskPath(c.Layout, c.Slot)
-	replayDiskLog(disk).log(log, disk)
+	replay := replayDiskLog(disk)
+	replay.log(log, disk)
 	lease, info, err := provider.Boot(ctx, bs)
 	if err != nil {
-		return nil, err
+		return nil, replay.explain(err, disk)
 	}
 	// The network lasts as long as the VM, not as long as the caller's boot context.
 	rctx, cancel := context.WithCancel(context.Background())

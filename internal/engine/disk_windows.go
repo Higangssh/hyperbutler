@@ -164,11 +164,26 @@ func replayDiskLog(path string) replayResult {
 // log says on l what happened to the log of the disk at path.
 func (r replayResult) log(l *slog.Logger, path string) {
 	switch {
+	case errors.Is(r.err, windows.ERROR_SHARING_VIOLATION):
+		l.Info("another program holds the disk, or the previous VM is still ending", "disk", path)
 	case r.err != nil:
 		l.Warn("the disk was not closed cleanly and its log could not be replayed", "disk", path, "err", r.err)
 	case r.done:
 		l.Info("the disk was not closed cleanly (a power loss, or Windows stopped); replayed its log", "disk", path)
 	}
+}
+
+// explain replaces the broker's refusal err of the disk at path with the reason Windows
+// gave when it could not replay the disk's log: starting again would not help then. A
+// disk that was only held open, and a refusal of the folder or its access, keep err.
+func (r replayResult) explain(err error, path string) error {
+	if r.err == nil || errors.Is(r.err, windows.ERROR_SHARING_VIOLATION) || ErrorCode(err) != CodeBrokerRefused {
+		return err
+	}
+	if de, ok := IsDataDirError(err); ok && !de.PendingLog {
+		return err
+	}
+	return codeErr(CodeDataDisk, fmt.Errorf("the disk %s was not closed cleanly, and Windows cannot repair it: %w; copy the file somewhere safe before you delete anything, in case its contents can be recovered", path, r.err))
 }
 
 // pendingLog reports whether the VHDX at path has a log to replay. An unreadable file

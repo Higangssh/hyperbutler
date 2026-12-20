@@ -55,8 +55,19 @@ func checkVHDX(r io.ReaderAt) error {
 		return errors.New("is not a VHDX file")
 	}
 	if err := vhdxNoPendingLog(r); err != nil {
+		// Refused whatever the metadata says before the replay. If that already names a
+		// parent, say so: replaying the log is no way out then.
+		if errors.Is(err, ErrPendingLog) && errors.Is(checkVHDXMetadata(r), errDifferencing) {
+			return errDifferencing
+		}
 		return err
 	}
+	return checkVHDXMetadata(r)
+}
+
+// checkVHDXMetadata is checkVHDX's check of the metadata, which counts only for a disk
+// without a pending log.
+func checkVHDXMetadata(r io.ReaderAt) error {
 	meta, metaLen, err := vhdxMetadataRegionOf(r)
 	if err != nil {
 		return err

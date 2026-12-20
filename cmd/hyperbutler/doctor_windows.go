@@ -462,7 +462,7 @@ func dataDirCheck(dir string, up bool) (DoctorCheck, bool) {
 	de, refused := engine.IsDataDirError(err)
 	if refused && de.PendingLog {
 		if !up {
-			return DoctorCheck{ID: "data-dir", Status: doctorInfo, Summary: "the data disk was not closed cleanly; hyperbutler start repairs it and keeps what is in it",
+			return DoctorCheck{ID: "data-dir", Status: doctorInfo, Summary: "the data disk was not closed cleanly; the next start has Windows repair it, and says so if it cannot",
 				Msg: "doctor.data-dir.pendingLog"}, true
 		}
 		err, refused = nil, false

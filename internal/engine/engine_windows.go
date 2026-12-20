@@ -374,6 +374,9 @@ func Run(ctx context.Context, cfg Config) (err error) {
 
 	lease, info, err := provider.Boot(ctx, bs)
 	if err != nil {
+		if disk != nil {
+			err = disk.replay.explain(err, disk.path)
+		}
 		return err
 	}
 	r := &runner{cfg: &cfg, l: lease, log: log, step: step}
