@@ -69,7 +69,7 @@ func LeaveLog(path string, damaged bool) (err error) {
 	if damaged {
 		copy(e, "junk")
 	}
-	if _, err := f.WriteAt(e, int64(logAt)); err != nil { //nolint:gosec // G115: an offset in a test file
+	if _, err := f.WriteAt(e, int64(logAt)); err != nil {
 		return err
 	}
 	_, err = f.WriteAt(bytes.Repeat([]byte{0xAA}, 4<<10), Mark)
