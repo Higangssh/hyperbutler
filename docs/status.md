@@ -112,8 +112,16 @@ guest's docker-engine does not have the security fixes of 29.10.1 and 29.10.2 ye
 Alpine v3.24 has not packaged them ([ADR 0005](adr/0005-guest-image.md)). Tested on one
 machine before the tag (Windows 11 Home 26300): `bench/policy` on the packages of v0.3.0,
 the two policy tests that boot a VM on the new ones, and a snapshot package with its own
-broker in the foreground. The policy has not been tested with the broker installed as a
-service, and the 24 h soak has not run.
+broker in the foreground. Its MSIs were installed over v0.3.0 before publishing: through
+the broker service, `start`, `hello-world`, a bind mount, a published port, `docker build`,
+Compose, a restart and a sandbox session passed. The policy has not been tested with the
+broker installed as a service.
+
+v0.4.0-rc.2 is rc.1 with one fix: after a power loss every start was refused, and the
+advice was to delete the data disk. The engine now has Windows replay the disk's log
+first (REQ-DISK-011, [ADR 0004](adr/0004-hcs-access-broker.md#differencing-data-disks-2026-11-05)),
+and `hyperbutler doctor` no longer calls the disk of a running VM broken. The guest
+packages are rc.1's. The 24 h soak that gates v0.4.0 runs on it and has not run yet.
 
 Bind mounts from Windows paths work but are not yet fast for write-heavy trees: use a
 named volume for `node_modules`.
