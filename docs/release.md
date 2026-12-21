@@ -50,6 +50,13 @@ release here.
 | v0.1.0-preview.1 | 116.4 MB | release run (116,415,311 bytes; MSI 121,729,372 bytes) |
 | v0.1.0-preview.2 | 120.3 MB | release run, with `hyperbutler-broker.exe` (120,298,176 bytes; 196.7 MB unpacked; MSI 125,358,540 bytes) |
 | (dry run, 2026-11-07) | 143.2 MB | the v0.1.1 image plus buildx v0.38.2 from source (69.0 MB, 23.8 MB deflated), snapshot without guest license texts (143,225,514 bytes, 256.1 MB as `package.ps1` counts it; MSI 145,087,564 bytes). The same commit without buildx: 118,635,119 and 125,577,558 bytes, so buildx adds 24.6 MB to the zip and 19.5 MB to the MSI. The v0.1.1 release was 2.0 MB over its image's snapshot (guest license texts), so expect about 145 MB for both: under the limit, 5 MB short of 150,000,000 bytes |
+| v0.1.1 | 120.7 MB | release run (120,660,201 bytes; MSI 125,628,960 bytes) |
+| v0.2.0-rc.1 | 146.1 MB | release run, with buildx (146,079,649 bytes; MSI 146,219,592 bytes) |
+| v0.2.0 | 146.1 MB | release run (146,074,210 bytes; MSI 146,223,688 bytes) |
+| v0.3.0-rc.1 | 145.4 MB | release run, non-PIE dockerd and containerd (145,370,513 bytes; MSI 145,379,912 bytes) |
+| v0.3.0 | 145.4 MB | release run (145,364,697 bytes; MSI 145,384,008 bytes) |
+| v0.4.0-rc.1 | 147.8 MB | release run (147,779,783 bytes; MSI 147,751,456 bytes) |
+| v0.4.0-rc.2 | 147.8 MB | release run (147,783,028 bytes; MSI 147,792,416 bytes; 271,272,702 bytes unpacked, the same as installed without the sandbox image) |
 
 The sandbox image's MSI is a separate download, so REQ-UX-002 does not apply; the release's limit
 is 1 GiB (`build-sandbox-msi.ps1`, `sandboxmsi.MaxPinBytes`). Record it here too. On a machine it
@@ -58,6 +65,9 @@ takes the image files plus the MSI again, which Windows Installer keeps in `C:\W
 | Release | Sandbox MSI | Image files | Notes |
 |---|---|---|---|
 | (dry run, 2026-11-07) | 228.1 MB (239,230,976 bytes) | 400,493,520 bytes, of which `system.vhd` 386,925,056 | a local image (snapshot 20261105T000000Z), `CompressionLevel="high"`, about 3 minutes to build on the reference laptop |
+| v0.2.0-rc.1, v0.2.0 | 271.5 MB (271,527,936 bytes) | | release runs |
+| v0.3.0-rc.1, v0.3.0 | 271.5 MB (271,532,032 bytes) | | release runs |
+| v0.4.0-rc.1, v0.4.0-rc.2 | 271.6 MB (271,630,336 bytes) | 442,489,626 bytes installed, of which `system.vhd` 428,868,096 | release runs; the same image, so an rc.1 install matches rc.2 |
 
 The release is x64 only. Docker publishes no Windows arm64 docker CLI; since it is built
 from source here, an arm64 release would only need `GOARCH=arm64`, but the guest image is
