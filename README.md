@@ -40,7 +40,7 @@ and lets the stock `docker` CLI and Docker Compose talk to it. No WSL, no Docker
 
 - **No WSL.** The VM runs on Hyper-V's Host Compute Service. WSL can stay off, and its updates
   never touch hyperbutler.
-- **Light.** 319 MiB of memory at idle with the broker service, a 146 MB download, 270 MB
+- **Light.** 319 MiB of memory at idle with the broker service, a 145 MB download, 271 MB
   installed (most of it the bundled docker CLI and its plugins).
 - **Disk space comes back by itself.** Delete images and the data disk shrinks. No
   compaction, no admin step.
@@ -64,8 +64,8 @@ script, one engine at a time ([method and raw data](docs/compare-docker-desktop.
 | | hyperbutler | Docker Desktop 4.97 (WSL 2) |
 |---|---|---|
 | Needs WSL | **no** | yes |
-| Download | **146 MB** (v0.2.0) | 592 MB (+351 MB WSL) |
-| Installed size | **270 MB** (v0.2.0) | about 6.7 GB |
+| Download | **145 MB** (v0.3.0; v0.4.0-rc.2: 148 MB) | 592 MB (+351 MB WSL) |
+| Installed size | **271 MB** (v0.4.0-rc.2, without the sandbox image) | about 6.7 GB |
 | Start until a container runs | **2.5 s** | 5.6 s |
 | Idle memory, VM running | **319 MiB** (with the broker service, v0.1.0-rc.1) | 1.7–2.7 GB |
 | Disk 5 min after deleting ~5 GB of images | **1.5 GiB**, given back automatically | 6.8 GiB, kept |
@@ -105,7 +105,9 @@ Everything else, from published ports to troubleshooting, is in the [docs](docs/
 
 **Docker CLI and Compose.** The bundled `docker` CLI and the compose and buildx plugins are
 built from pinned source; your own docker CLI works too. Builds, healthchecks, service names, named volumes,
-bind mounts and published ports are tested end to end (`bench/compose`).
+bind mounts and published ports are tested end to end (`bench/compose`), and since
+v0.4.0-rc.1 a nightly run checks 62 docker CLI commands, Compose, Testcontainers, the
+Docker SDKs and Dev Containers ([ADR 0012](docs/adr/0012-conformance-runs-on-a-local-schedule.md)).
 [More](docs/usage.md#the-docker-cli-compose-and-docker-desktop)
 
 **Bind mounts and file watching.** `-v C:\src:/src` goes through hyperbutler's own file server;
@@ -121,8 +123,8 @@ a change on Windows reaches inotify in a few milliseconds, so Vite and webpack r
 restarting the VM. [More](docs/usage.md#settings)
 
 **The window.** `hyperbutler gui` shows the engine, containers by Compose project with their
-logs, storage, settings and troubleshooting, in English or Korean. It makes no network
-requests. [docs/gui.md](docs/gui.md)
+logs, storage, settings and troubleshooting, in English, Korean or Japanese (Japanese since
+v0.4.0-rc.1). It makes no network requests. [docs/gui.md](docs/gui.md)
 
 **AI tools (MCP).** `hyperbutler mcp` lets an MCP client (your editor's AI assistant) read
 status, containers, logs and disk use. Starting, stopping and deleting need flags you add,
@@ -164,10 +166,13 @@ The session image is a separate download of about 270 MB, on first use.
 
 ## For IT departments
 
-A Group Policy template (`dist/admx/`) sets the registries images may come from, registry
-mirrors, the proxy and certificates dockerd uses, and a few switches, for every PC at once.
-In this release the policy is advisory: hyperbutler applies it, but a user determined to get
-around it can. [docs/policy.md](docs/policy.md) says what it does and does not stop.
+A Group Policy template (`dist/admx/`), for Group Policy or Intune, sets the registries images
+may come from, registry mirrors, the proxy and certificates dockerd uses, and a few switches,
+for every PC at once. Since v0.4.0-rc.1 the registry allow-list and `BlockImageLoad` are
+enforced inside the VM, whatever the user changes on Windows, and `DisableSandbox` by the
+broker service; the other policies keep honest users on the approved path but do not stop one
+who means to get around them. In v0.3.0 all of it is advisory.
+[docs/policy.md](docs/policy.md) says what it does and does not stop.
 
 ## How it works
 
