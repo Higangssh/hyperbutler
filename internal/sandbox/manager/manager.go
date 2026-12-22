@@ -19,6 +19,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1048,20 +1049,84 @@ func (m *Manager) changesLocked(ctx context.Context, s *sess) ([]session.Item, e
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+	// A change of letter case is a deletion and an addition there, and here mostly one file.
+	// Windows opens it by either name, so what is done already is told by the spelling here:
+	// with the addition left out, the deletion alone would delete the file.
+	gone, written := map[string]session.Item{}, map[string]string{}
+	for _, it := range items {
+		if it.Change.Delete {
+			gone[review.FoldKey(it.Path)] = it
+		} else {
+			written[review.FoldKey(it.Path)] = it.Path
+		}
+	}
+	names := map[string]map[string]bool{}
+	renamed := func(from, to string) bool {
+		return spelledHere(root, to, names) && !spelledHere(root, from, names)
+	}
 	kept := items[:0]
 	for _, it := range items {
 		if it.Refused == "" {
 			host, ok := hostFile(root, it.Path)
-			switch {
-			case it.Change.Delete && !ok:
+			key := review.FoldKey(it.Path)
+			if it.Change.Delete {
+				if to, both := written[key]; !ok || both && renamed(it.Path, to) {
+					continue
+				}
+			} else if ok && bytes.Equal(host, it.Change.Data) && spelledHere(root, it.Path, names) {
 				continue
-			case !it.Change.Delete && ok && bytes.Equal(host, it.Change.Data):
-				continue
+			} else if from, both := gone[key]; both && it.Change.Base == nil && renamed(from.Path, it.Path) {
+				// The same file, renamed here too: what is known of it goes with the name.
+				if was, ok := s.sent[from.Path]; ok {
+					s.sent[it.Path] = was
+					it.Change.Base = &was.Sum
+				}
 			}
 		}
 		kept = append(kept, it)
 	}
 	return kept, nil
+}
+
+// spelledHere reports whether p exists here in just this spelling. names holds the folders
+// read so far.
+func spelledHere(root *os.Root, p string, names map[string]map[string]bool) bool {
+	dir := "."
+	for seg := range strings.SplitSeq(p, "/") {
+		have, ok := names[dir]
+		if !ok {
+			have = map[string]bool{}
+			if f, err := root.Open(filepath.FromSlash(dir)); err == nil {
+				list, _ := f.Readdirnames(-1)
+				_ = f.Close()
+				for _, n := range list {
+					have[n] = true
+				}
+			}
+			names[dir] = have
+		}
+		if !have[seg] {
+			return false
+		}
+		dir = path.Join(dir, seg)
+	}
+	return true
+}
+
+// oneFile reports whether two paths may name one file in the project. FoldKey takes some
+// names for one that NTFS keeps apart, and a folder can be case-sensitive.
+func oneFile(project, a, b string) bool {
+	root, err := os.OpenRoot(project)
+	if err != nil {
+		return true
+	}
+	defer func() { _ = root.Close() }()
+	fa, errA := root.Lstat(filepath.FromSlash(a))
+	fb, errB := root.Lstat(filepath.FromSlash(b))
+	if errors.Is(errA, fs.ErrNotExist) || errors.Is(errB, fs.ErrNotExist) {
+		return false
+	}
+	return errA != nil || errB != nil || os.SameFile(fa, fb)
 }
 
 // hostFile reads a project file for comparison, not following a link out of the project.
@@ -1209,7 +1274,14 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 		r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Named: review.Escape(it.Path), Error: words, Reason: why})
 	}
 	var changes []apply.Change
+	added := map[string]session.Item{}
 	for _, it := range from.items {
+		if !it.Change.Delete {
+			added[review.FoldKey(it.Path)] = it
+		}
+	}
+	for _, it := range from.items {
+		renamed, respelled := added[review.FoldKey(it.Path)]
 		named := want[review.Escape(it.Path)]
 		delete(want, review.Escape(it.Path))
 		same, other := s.applied(it)
@@ -1228,6 +1300,9 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 		case it.Risk != "" && !named:
 			// Each of these can run code later: --all does not take them.
 			not(it, ReasonRisk, "not applied: it can run code or redirect a tool ("+string(it.Risk)+"); name it with --path after reading it")
+		case !named && it.Change.Delete && respelled && oneFile(s.rec.Dir, it.Path, renamed.Path):
+			// On its own this deletes the file, and its new name may be held back below.
+			not(it, ReasonCollision, "not applied: the session has it as "+renamed.Shown+", which is the same name for Windows; rename it here yourself if you want that")
 		case !named && !from.shown[it.Path]:
 			not(it, ReasonNotShown, "not applied: the review did not show all of it; name it with --path")
 		default:
