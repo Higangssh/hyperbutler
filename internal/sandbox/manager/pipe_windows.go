@@ -141,10 +141,15 @@ func (c *Client) Do(req *Request, progress func(string)) (Reply, error) {
 	if _, err := c.c.Write(append(j, '\n')); err != nil {
 		return Reply{}, err
 	}
-	dec := json.NewDecoder(c.br)
 	for {
+		// A reply is one line. Nothing past its end may be taken from c.br: it belongs to the
+		// next reply or to a terminal.
+		line, err := c.br.ReadBytes('\n')
+		if err != nil {
+			return Reply{}, fmt.Errorf("the sandbox manager: %w", err)
+		}
 		var r Reply
-		if err := dec.Decode(&r); err != nil {
+		if err := json.Unmarshal(line, &r); err != nil {
 			return Reply{}, fmt.Errorf("the sandbox manager: %w", err)
 		}
 		if r.Progress != "" {
@@ -155,12 +160,6 @@ func (c *Client) Do(req *Request, progress func(string)) (Reply, error) {
 		}
 		if r.Error != "" {
 			return r, errors.New(r.Error)
-		}
-		// What the decoder read past the reply belongs to a terminal, after the reply's own
-		// end of line, which Serve writes with it.
-		c.br = bufio.NewReader(io.MultiReader(dec.Buffered(), c.c))
-		if b, err := c.br.ReadByte(); err != nil || b != '\n' {
-			return Reply{}, fmt.Errorf("the sandbox manager: a reply without an end of line: %w", err)
 		}
 		return r, nil
 	}
