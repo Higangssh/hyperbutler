@@ -461,11 +461,12 @@ func TestUnprintedDiffIsNoReview(t *testing.T) {
 		done := make(chan struct{})
 		go func() { r.m.Serve(context.Background(), b); close(done) }()
 		enc, dec := json.NewEncoder(a), json.NewDecoder(a)
+		var rep Reply
 		send := func(op Op) {
-			if err := enc.Encode(Request{Op: op, Name: n, Console: op == OpPrinted}); err != nil {
+			if err := enc.Encode(Request{Op: op, Name: n, Console: op == OpPrinted, Review: rep.Review}); err != nil {
 				t.Error(err)
 			}
-			var rep Reply
+			rep = Reply{}
 			if err := dec.Decode(&rep); err != nil || rep.Error != "" {
 				t.Errorf("%s: %v %s", op, err, rep.Error)
 			}
@@ -495,6 +496,32 @@ func TestUnprintedDiffIsNoReview(t *testing.T) {
 // TestPrintedMustFollowTheReply: a client that says so before it has the changes, or says
 // something else, has printed nothing.
 func TestPrintedMustFollowTheReply(t *testing.T) {
+	t.Run("early, but read late", func(t *testing.T) {
+		// A slow manager can read it after its own reply, as if it had followed.
+		r := newRig(t)
+		n := r.run("work")
+		r.guest(n, "a.txt", "x\n")
+		a, b := net.Pipe()
+		go r.m.Serve(context.Background(), b)
+		defer func() { _ = a.Close() }()
+		enc, dec := json.NewEncoder(a), json.NewDecoder(a)
+		var rep Reply
+		for _, op := range []Op{OpDiff, OpPrinted} {
+			if err := enc.Encode(Request{Op: op, Name: n, Console: true}); err != nil {
+				t.Fatal(err)
+			}
+			rep = Reply{}
+			if err := dec.Decode(&rep); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if rep.Error == "" {
+			t.Error("a diff that nobody named was kept")
+		}
+		if _, err := r.do(Request{Op: OpApply, Name: n, All: true}); err == nil {
+			t.Fatal("apply took it for a review")
+		}
+	})
 	for name, lines := range map[string][]Op{"early": {OpDiff, OpPrinted}, "another request": {OpDiff, OpPing}} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)

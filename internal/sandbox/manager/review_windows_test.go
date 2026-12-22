@@ -36,7 +36,7 @@ func (r *rig) diff(name string, stat, console bool) string {
 	}
 	rep := send(Request{Op: OpDiff, Name: name, StatOnly: stat})
 	if !stat {
-		send(Request{Op: OpPrinted, Name: name, Console: console})
+		send(Request{Op: OpPrinted, Name: name, Console: console, Review: rep.Review})
 	}
 	_ = a.Close()
 	<-done

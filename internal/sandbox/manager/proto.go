@@ -30,7 +30,8 @@ const (
 	OpList   Op = "ls"
 	OpDiff   Op = "diff"
 	// OpPrinted follows OpDiff's reply on the same connection, once the client has printed
-	// it: only then is it a review that can be applied.
+	// it: only then is it a review that can be applied. Review is that reply's ID, which a
+	// client that did not wait for the reply cannot name.
 	OpPrinted Op = "printed"
 	// OpApply writes from the last review that was printed to a console.
 	OpApply Op = "apply"
@@ -112,7 +113,7 @@ type Request struct {
 	// be applied only by its ID.
 	Console bool `json:"console,omitempty"`
 
-	// OpApplyReview.
+	// OpPrinted and OpApplyReview.
 	Review string `json:"review,omitempty"`
 
 	// OpApply and OpApplyReview: paths from the review, or All of them but the risky ones.

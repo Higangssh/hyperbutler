@@ -1541,7 +1541,10 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// The goroutine ends with the connection, which Serve closes.
-	type answer struct{ printed, console bool }
+	type answer struct {
+		printed, console bool
+		review           string
+	}
 	answered := make(chan answer, 1)
 	go func() {
 		var next Request
@@ -1550,7 +1553,7 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 		if !ok {
 			cancel()
 		}
-		answered <- answer{ok, next.Console}
+		answered <- answer{ok, next.Console, next.Review}
 	}()
 	s, err := m.find(req.Name)
 	if err != nil {
@@ -1575,7 +1578,10 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 		return
 	}
 	var done Reply
-	if err := keep(a.console); err != nil {
+	if a.review != r.Review {
+		// It said so before it had the reply, or it is older than this manager.
+		done.Error = "nothing was kept for apply: what was printed was not named by its review ID; run this hyperbutler's own `sandbox diff`"
+	} else if err := keep(a.console); err != nil {
 		done.Error = err.Error()
 	}
 	_ = enc.Encode(done)

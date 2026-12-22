@@ -788,7 +788,7 @@ func showDiff(c interface {
 	}
 	// A manager of v0.4.0-rc.2 or older has kept the review and hung up: from an older one,
 	// only an answer is a refusal.
-	if done, err := c.Do(&manager.Request{Op: manager.OpPrinted, Name: name, Console: console}, nil); done.Error != "" || err != nil && !older {
+	if done, err := c.Do(&manager.Request{Op: manager.OpPrinted, Name: name, Console: console, Review: r.Review}, nil); done.Error != "" || err != nil && !older {
 		return 1, fmt.Errorf("keep this review for apply: %w", err)
 	}
 	if older {

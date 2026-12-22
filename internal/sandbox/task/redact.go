@@ -34,19 +34,19 @@ var (
 func RedactCommand(command []string) []string {
 	login := slices.ContainsFunc(command, func(a string) bool { return strings.EqualFold(a, "login") })
 	out := make([]string, len(command))
-	size, secret := 0, false
+	size, secret, before := 0, false, ""
 	for i, a := range command {
 		s := redactArg(strings.ToValidUTF8(a, "\uFFFD"))
 		short := login && loginRE.MatchString(a)
 		if short && len(a) > 2 {
 			s = a[:2] + redact.Mark
 		}
-		if i > 0 && userFlagRE.MatchString(command[i-1]) {
+		if userFlagRE.MatchString(before) {
 			if user, password, _ := strings.Cut(s, ":"); password != "" {
 				s = user + ":" + redact.Mark
 			}
 		}
-		if i > 0 && keyFlagRE.MatchString(command[i-1]) && keyLikeRE.MatchString(a) {
+		if keyFlagRE.MatchString(before) && keyLikeRE.MatchString(a) {
 			s = redact.Mark
 		}
 		if secret || size+len(s) > maxKeptCommand {
@@ -56,6 +56,7 @@ func RedactCommand(command []string) []string {
 		out[i] = s
 		// By the argument as it was: one taken for a secret can be a flag that names the next.
 		secret = short && len(a) == 2 || flagRE.MatchString(a) && redact.IsSecretKey(a)
+		before = a
 	}
 	return out
 }

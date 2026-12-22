@@ -71,7 +71,7 @@ func TestDiffSaysWhereItWasPrinted(t *testing.T) {
 		if code, err := showDiff(m, "work", false, console, &out, &errOut); code != 0 || err != nil {
 			t.Fatal(code, err)
 		}
-		if len(m.got) != 2 || m.got[1].Op != manager.OpPrinted || m.got[1].Console != console {
+		if len(m.got) != 2 || m.got[1].Op != manager.OpPrinted || m.got[1].Console != console || m.got[1].Review != id {
 			t.Fatalf("%+v", m.got)
 		}
 		if !strings.HasPrefix(errOut.String(), "review "+id+"\n") || strings.Contains(out.String(), id) {
