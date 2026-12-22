@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -325,7 +326,9 @@ func TestSaveHeldRecord(t *testing.T) {
 	}
 	select {
 	case err := <-saved:
-		t.Errorf("saved over a held record: %v", err)
+		if runtime.GOOS == "windows" { // elsewhere an open file does not hold up a rename
+			t.Errorf("saved over a held record: %v", err)
+		}
 		saved <- err
 	default:
 	}
