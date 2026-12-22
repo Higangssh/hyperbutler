@@ -182,7 +182,7 @@ func TestRedactCommand(t *testing.T) {
 		{[]string{"curl", "-H", "Authorization: Bearer " + s, "https://u:p@h/"}, []string{"curl", "-H", "Authorization: " + m, "https://" + m + "@h/"}},
 		{[]string{"echo", "ghp_0123456789abcdefghijABCDEFGHIJ"}, []string{"echo", m}},
 		{[]string{"docker", "login", "-u", "bob", "-p" + s, "reg"}, []string{"docker", "login", "-u", m, "-p" + m, "reg"}},
-		{[]string{"claude", "-p", "use the key " + ant + ", then test"}, []string{"claude", "-p", "use the key " + m + ", then test"}},
+		{[]string{"agent", "-p", "use the key " + ant + ", then test"}, []string{"agent", "-p", "use the key " + m + ", then test"}},
 		{[]string{"x", "--key", ant, "-k=" + ant}, []string{"x", "--key", m, "-k=" + m}},
 		{[]string{"x", "--key", hex, "--key=" + hex, "KEY=" + hex}, []string{"x", "--key", m, "--key=" + m, "KEY=" + m}},
 		{[]string{"curl", "-k", "https://h/", "--key", "client.pem"}, []string{"curl", "-k", "https://h/", "--key", "client.pem"}},

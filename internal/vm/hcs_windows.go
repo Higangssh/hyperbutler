@@ -262,6 +262,11 @@ func RevokeVMAccess(id, path string) error {
 	return vmAccess("HcsRevokeVmAccess", procHcsRevokeVMAccess, id, path)
 }
 
+// accessMu is held while Windows changes a file's access list. It reads the list, changes it and
+// writes it back, so two changes at once lose one of them, and VMs that start together share the
+// system disk.
+var accessMu sync.Mutex
+
 func vmAccess(name string, proc *windows.LazyProc, id, path string) error {
 	if err := modComputecore.Load(); err != nil {
 		return fmt.Errorf("vm: load computecore.dll (is Virtual Machine Platform enabled?): %w", err)
@@ -274,6 +279,8 @@ func vmAccess(name string, proc *windows.LazyProc, id, path string) error {
 	if err != nil {
 		return err
 	}
+	accessMu.Lock()
+	defer accessMu.Unlock()
 	if hr, _, _ := proc.Call(uintptr(unsafe.Pointer(idp)), uintptr(unsafe.Pointer(pp))); hr != 0 {
 		return &Error{Op: name, HR: dword(hr)}
 	}
