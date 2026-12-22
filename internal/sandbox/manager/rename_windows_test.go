@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 // TestRenameInLetterCaseKeepsTheFile: a session that only changes the letter case of a name
@@ -147,5 +149,66 @@ func TestTwoFilesOfAlmostOneName(t *testing.T) {
 				t.Errorf("%s is still here", c.old)
 			}
 		})
+	}
+}
+
+// TestATwinGivesNoBase: a file of almost the same name that was copied into the session and
+// that somebody deleted here says nothing about a file that never was.
+func TestATwinGivesNoBase(t *testing.T) {
+	const twin = "\u0131ndex.js" // NTFS keeps it apart from index.js
+	r := newRig(t)
+	r.write(twin, "lib\n")
+	n := r.run("work")
+	r.write("index.js", "lib\n")
+	sess, err := r.m.find(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{r.project, r.h.vms[sess.rec.Slot].dir} {
+		if err := os.Remove(filepath.Join(dir, twin)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.guest(n, "index.js", "other\n")
+	r.must(Request{Op: OpDiff, Name: n})
+	for _, o := range r.must(Request{Op: OpApply, Name: n, All: true}).Outcomes {
+		if o.Error == "" {
+			t.Errorf("applied %s", o.Path)
+		}
+	}
+	if got := r.read("index.js"); got != "lib\n" {
+		t.Errorf("index.js has %q", got)
+	}
+}
+
+// TestDeletionOfALockedFileIsListed: a file that cannot be read now is still here.
+func TestDeletionOfALockedFileIsListed(t *testing.T) {
+	r := newRig(t)
+	n := r.run("work")
+	sess, err := r.m.find(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(r.h.vms[sess.rec.Slot].dir, "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(filepath.Join(r.project, "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := r.must(Request{Op: OpDiff, Name: n})
+	if it := item(rep, "b.txt"); it == nil || it.Kind != "deleted" {
+		t.Errorf("the diff shows %+v", rep.Items)
+	}
+	_ = windows.CloseHandle(h)
+	if out := r.must(Request{Op: OpApply, Name: n, All: true}).Outcomes; len(out) != 1 || out[0].Error != "" {
+		t.Errorf("%+v", out)
+	}
+	if rep := r.must(Request{Op: OpDiff, Name: n}); len(rep.Items) != 0 {
+		t.Errorf("the next diff shows %+v", rep.Items)
 	}
 }
