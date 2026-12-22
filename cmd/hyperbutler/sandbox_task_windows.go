@@ -222,11 +222,11 @@ func taskStarted(in *install, r manager.Reply, asJSON bool, stdout, stderr io.Wr
 	case !asJSON:
 		_, err = fmt.Fprintln(stdout, ref)
 	case r.Session != nil:
-		s := r.Session
+		s := sessionJSON(r.Session)
+		s.Task = nil // it is next to it
 		doc := schema.SandboxRun{
-			Schema:  SchemaVersion,
-			Session: schema.SandboxSession{Name: s.Name, Dir: s.Dir, Running: s.Running, Kept: s.Kept, Mode: s.Mode, MemoryMB: s.MemoryMB, Created: s.Created},
-			Files:   r.Files, Bytes: r.Bytes, Skipped: make([]schema.SandboxSkipped, len(r.Skipped)), Task: taskJSON(t),
+			Schema: SchemaVersion, Session: s,
+			Files: r.Files, Bytes: r.Bytes, Skipped: make([]schema.SandboxSkipped, len(r.Skipped)), Task: taskJSON(t),
 		}
 		for i, sk := range r.Skipped {
 			doc.Skipped[i] = schema.SandboxSkipped(sk)

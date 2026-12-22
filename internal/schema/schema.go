@@ -220,10 +220,129 @@ type SandboxSession struct {
 	Mode     string    `json:"mode"`
 	MemoryMB int       `json:"memoryMB"`
 	Created  time.Time `json:"created"`
+	// Task is the session's newest task, if it has one. SandboxRun has it next to the session.
+	Task *Task `json:"task,omitempty"`
 }
 
 // SandboxSkipped is a project file that was left out of the copy.
 type SandboxSkipped struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+}
+
+// SandboxList is `hyperbutler sandbox ls --json`, the oldest session first.
+type SandboxList struct {
+	Schema   int              `json:"schema"`
+	Sessions []SandboxSession `json:"sessions"`
+}
+
+// SandboxStart is `hyperbutler sandbox start --json`.
+type SandboxStart struct {
+	Schema  int            `json:"schema"`
+	Session SandboxSession `json:"session"`
+}
+
+// SandboxStop is `hyperbutler sandbox stop --json` and `sandbox rm --json`: the session as it
+// ended. Removed says that it is deleted, as an unnamed one is by stop.
+type SandboxStop struct {
+	Schema  int            `json:"schema"`
+	Session SandboxSession `json:"session"`
+	Removed bool           `json:"removed"`
+}
+
+// SandboxDiff is `hyperbutler sandbox diff --json`. Review comes last on purpose: whoever has it
+// was sent all of the changes. With --stat there is none, and no change has a Text.
+type SandboxDiff struct {
+	Schema  int             `json:"schema"`
+	Session SandboxSession  `json:"session"`
+	Changes []SandboxChange `json:"changes"`
+	// Review is the ID that `sandbox apply --review` takes.
+	Review string `json:"review,omitempty"`
+}
+
+// SandboxChange is one changed file. The names and the text are the session's, escaped as in the
+// printed diff. `apply --all` takes a change that is Whole and has no Risk and no Refused.
+type SandboxChange struct {
+	// Path is what `apply --path` takes. It is the file's name as it is, unless the change is
+	// Refused.
+	Path string `json:"path"`
+	Kind string `json:"kind"` // added, modified or deleted
+	// Risk says why the change can run code or point a tool at a server later.
+	Risk string `json:"risk,omitempty"`
+	// Refused says why the change can never be applied.
+	Refused string `json:"refused,omitempty"`
+	// Conflict: the file changed on this computer since the copy.
+	Conflict bool `json:"conflict"`
+	Binary   bool `json:"binary"`
+	Added    int  `json:"added"` // lines
+	Removed  int  `json:"removed"`
+	// Whole says that Text shows all of the change.
+	Whole bool `json:"whole"`
+	// Text is for reading. It is no patch: every backslash in it is doubled, for one.
+	Text string `json:"text,omitempty"`
+}
+
+// SandboxApply is `hyperbutler sandbox apply --json`. OK is false when a change was not applied
+// or the apply could not be finished, and the command then exits 1.
+type SandboxApply struct {
+	Schema  int              `json:"schema"`
+	Session SandboxSession   `json:"session"`
+	Review  string           `json:"review"`
+	OK      bool             `json:"ok"`
+	Changes []SandboxApplied `json:"changes"`
+}
+
+// SandboxApplied is what became of one change. If it was not Applied, Reason is refused,
+// already-applied, stale, risk, not-shown, not-in-review, conflict or failed, and Error says it
+// in words.
+type SandboxApplied struct {
+	Path    string `json:"path"` // as in the diff, or as --path had it
+	Applied bool   `json:"applied"`
+	Reason  string `json:"reason,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// SandboxCommits is `hyperbutler sandbox commits --json`. Branch and Commit, where the branch is
+// now, are absent when the session has no new commits, and nothing was fetched then.
+type SandboxCommits struct {
+	Schema  int            `json:"schema"`
+	Session SandboxSession `json:"session"`
+	Branch  string         `json:"branch,omitempty"`
+	Commit  string         `json:"commit,omitempty"`
+	// Commits are the branch's newest that the project's HEAD does not have. More says that
+	// there are others, or that git could not list them.
+	Commits []SandboxCommit `json:"commits"`
+	More    bool            `json:"more"`
+}
+
+// SandboxCommit is one commit. Its Subject is the session's, escaped.
+type SandboxCommit struct {
+	Commit  string `json:"commit"`
+	Subject string `json:"subject"`
+}
+
+// SandboxAllow is `hyperbutler sandbox allow --json`. Allow has all that the session may reach
+// besides its mode's own list, also what it was started with.
+type SandboxAllow struct {
+	Schema  int            `json:"schema"`
+	Session SandboxSession `json:"session"`
+	Allow   []string       `json:"allow"`
+}
+
+// SandboxBlocked is `hyperbutler sandbox blocked --json`: what was refused since the session's VM
+// started, the first one first. In the open mode nothing is.
+type SandboxBlocked struct {
+	Schema  int                  `json:"schema"`
+	Session SandboxSession       `json:"session"`
+	Blocked []SandboxBlockedName `json:"blocked"`
+	// Unlisted counts the refusals that had no more room in Blocked.
+	Unlisted uint64 `json:"unlisted"`
+}
+
+// SandboxBlockedName is a name or address that the session asked for, as it is shown, and how
+// often. Kind says what was refused about it (docs/research/settings.md).
+type SandboxBlockedName struct {
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	Count uint64 `json:"count"`
 }

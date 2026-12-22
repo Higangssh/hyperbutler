@@ -29,6 +29,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/manager"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
+	"github.com/Higangssh/hyperbutler/internal/schema"
 	"github.com/Higangssh/hyperbutler/internal/winjob"
 )
 
@@ -62,20 +63,24 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
       Downloads and installs the agent sandbox image, a separate installer of about 260 MB
       that this release pins by hash; Windows asks for permission once. run and start offer
       it when it is missing. --msi takes the file from here instead of the network.
-  hyperbutler sandbox ls
+  hyperbutler sandbox ls [--json]
   hyperbutler sandbox attach NAME [TERMINAL]   back to a terminal: the first, or the one
       Ctrl+] named when you left it (sh-2, ...)
   hyperbutler sandbox shell NAME [COMMAND ARG...]   another terminal
-  hyperbutler sandbox diff NAME [--stat]   what changed; apply writes exactly this (--stat: a list, no review)
-  hyperbutler sandbox apply NAME [--review ID] (--all | --path PATH...)
+  hyperbutler sandbox diff NAME [--stat] [--json]   what changed; apply writes exactly this
+      (--stat: a list, no review)
+  hyperbutler sandbox apply NAME [--review ID] (--all | --path PATH...) [--json]
       Writes changes of the last diff printed to a console. A diff in a file or a pager is
-      applied with the ID it printed to standard error.
-  hyperbutler sandbox commits NAME [--branch BRANCH]   fetch the agent's commits into a branch
-  hyperbutler sandbox allow NAME ENTRY...   widen a running session's network
-  hyperbutler sandbox blocked NAME      what it asked for and did not get
-  hyperbutler sandbox start NAME        run a stopped session again
-  hyperbutler sandbox stop NAME [--discard]
-  hyperbutler sandbox rm NAME [--discard]
+      applied with the ID it printed to standard error, and a diff --json with the ID at its
+      end. --json needs --review.
+  hyperbutler sandbox commits NAME [--branch BRANCH] [--json]   fetch the agent's commits into a branch
+  hyperbutler sandbox allow NAME ENTRY... [--json]   widen a running session's network
+  hyperbutler sandbox blocked NAME [--json]   what it asked for and did not get
+  hyperbutler sandbox start NAME [--json]     run a stopped session again
+  hyperbutler sandbox stop NAME [--discard] [--json]
+  hyperbutler sandbox rm NAME [--discard] [--json]
+      With --json, a command prints one JSON document and asks nothing. Errors stay text on
+      standard error, with an exit code that is not 0.
 `
 
 // detachKey leaves a terminal; the session goes on.
@@ -123,7 +128,7 @@ func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, 
 	case "shell", "attach":
 		return sandboxTerm(in, sub, rest, stderr)
 	case "ls":
-		return 0, sandboxList(in, stdout)
+		return sandboxList(in, rest, stdout, stderr)
 	case "diff":
 		return sandboxDiff(in, rest, stdout, stderr)
 	case "apply":
@@ -131,9 +136,9 @@ func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, 
 	case "commits":
 		return sandboxCommits(in, rest, stdout, stderr)
 	case "allow":
-		return sandboxAllow(in, rest, stderr)
+		return sandboxAllow(in, rest, stdout, stderr)
 	case "blocked":
-		return sandboxBlocked(in, rest, stdout)
+		return sandboxBlocked(in, rest, stdout, stderr)
 	case "start", "stop", "rm":
 		return sandboxLifecycle(in, sub, rest, stdin, stdout, stderr)
 	}
@@ -714,14 +719,24 @@ func sandboxOne(in *install, req *manager.Request, stderr io.Writer) (manager.Re
 	return c.Do(req, func(p string) { _, _ = fmt.Fprintln(stderr, p) })
 }
 
-func sandboxList(in *install, stdout io.Writer) error {
+func sandboxList(in *install, args []string, stdout, stderr io.Writer) (int, error) {
+	pos, asJSON, err := addedJSONFlag("sandbox ls", args, stderr)
+	if err != nil {
+		return 2, err
+	}
+	if asJSON && len(pos) > 0 {
+		return 2, errors.New("sandbox ls takes no arguments")
+	}
 	r, err := sandboxOne(in, &manager.Request{Op: manager.OpList}, io.Discard)
 	if err != nil {
-		return err
+		return 1, err
+	}
+	if asJSON {
+		return printJSON(stdout, listJSON(r), 0)
 	}
 	if len(r.Sessions) == 0 {
 		_, _ = fmt.Fprintln(stdout, "no sessions")
-		return nil
+		return 0, nil
 	}
 	t := newTable(stdout, "NAME", "STATE", "KEPT", "NETWORK", "MEMORY", "NEWEST TASK", "PROJECT")
 	for _, s := range r.Sessions {
@@ -736,13 +751,14 @@ func sandboxList(in *install, stdout io.Writer) error {
 		t.row(s.Name, state, strconv.FormatBool(s.Kept), s.Mode, strconv.Itoa(s.MemoryMB)+" MiB", newest, s.Dir)
 	}
 	t.flush()
-	return nil
+	return 0, nil
 }
 
 func sandboxDiff(in *install, args []string, stdout, stderr io.Writer) (int, error) {
 	fs := flag.NewFlagSet("sandbox diff", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	stat := fs.Bool("stat", false, "only the list of files")
+	asJSON := jsonFlag(fs)
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return 2, err
@@ -755,6 +771,9 @@ func sandboxDiff(in *install, args []string, stdout, stderr io.Writer) (int, err
 		return 1, err
 	}
 	defer func() { _ = c.Close() }()
+	if *asJSON {
+		return diffAsJSON(c, pos[0], *stat, stdout, stderr)
+	}
 	f, ok := stdout.(*os.File)
 	return showDiff(c, pos[0], *stat, ok && isConsole(f), stdout, stderr)
 }
@@ -834,19 +853,20 @@ func printDiff(out io.Writer, items []manager.DiffItem) error {
 }
 
 // applyRequest reads the arguments of sandbox apply.
-func applyRequest(args []string, stderr io.Writer) (*manager.Request, error) {
+func applyRequest(args []string, stderr io.Writer) (_ *manager.Request, asJSON bool, _ error) {
 	fs := flag.NewFlagSet("sandbox apply", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	all := fs.Bool("all", false, "every change of the review, except the risky ones")
 	var paths listFlag
 	fs.Var(&paths, "path", "this change of the review (repeat)")
 	id := fs.String("review", "", "the review with this ID, which diff printed (default: the last diff printed to a console)")
+	fs.BoolVar(&asJSON, "json", false, fmt.Sprintf("print JSON (schema %d); it needs --review", SchemaVersion))
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(pos) != 1 || (!*all && len(paths) == 0) {
-		return nil, errors.New("sandbox apply takes a session name and --all or --path")
+		return nil, false, errors.New("sandbox apply takes a session name and --all or --path")
 	}
 	req := &manager.Request{Op: manager.OpApply, Name: pos[0], All: *all, Paths: paths}
 	fs.Visit(func(f *flag.Flag) {
@@ -856,15 +876,22 @@ func applyRequest(args []string, stderr io.Writer) (*manager.Request, error) {
 	})
 	if req.Op == manager.OpApplyReview && req.Review == "" {
 		// A script that lost the ID must not get the review of a person's console instead.
-		return nil, errors.New("--review is empty; it takes the ID that `hyperbutler sandbox diff` printed")
+		return nil, false, errors.New("--review is empty; it takes the ID that `hyperbutler sandbox diff` printed")
 	}
-	return req, nil
+	if asJSON && req.Op != manager.OpApplyReview {
+		// What a person read in a console is not what a program has read.
+		return nil, false, errors.New("--json needs --review with the ID that `hyperbutler sandbox diff --json` printed")
+	}
+	return req, asJSON, nil
 }
 
 func sandboxApply(in *install, args []string, stdout, stderr io.Writer) (int, error) {
-	req, err := applyRequest(args, stderr)
+	req, asJSON, err := applyRequest(args, stderr)
 	if err != nil {
 		return 2, err
+	}
+	if asJSON {
+		return applyAsJSON(in, req, stdout, stderr)
 	}
 	r, err := sandboxOne(in, req, stderr)
 	if err != nil {
@@ -894,6 +921,7 @@ func sandboxCommits(in *install, args []string, stdout, stderr io.Writer) (int, 
 	fs := flag.NewFlagSet("sandbox commits", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	branch := fs.String("branch", "", "the branch to fetch into (default sandbox/NAME)")
+	asJSON := jsonFlag(fs)
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return 2, err
@@ -901,9 +929,12 @@ func sandboxCommits(in *install, args []string, stdout, stderr io.Writer) (int, 
 	if len(pos) != 1 {
 		return 2, errors.New("sandbox commits takes one session name")
 	}
-	r, err := sandboxOne(in, &manager.Request{Op: manager.OpCommits, Name: pos[0], Branch: *branch}, stderr)
+	r, err := sandboxOne(in, &manager.Request{Op: manager.OpCommits, Name: pos[0], Branch: *branch, Needs: jsonNeeds(*asJSON)}, stderr)
 	if err != nil {
 		return 1, err
+	}
+	if *asJSON {
+		return printJSON(stdout, commitsJSON(r), 0)
 	}
 	if r.Branch != "" {
 		_, _ = fmt.Fprintf(stdout, "fetched into %s:\n", r.Branch)
@@ -912,23 +943,38 @@ func sandboxCommits(in *install, args []string, stdout, stderr io.Writer) (int, 
 	return 0, nil
 }
 
-func sandboxAllow(in *install, args []string, stderr io.Writer) (int, error) {
+func sandboxAllow(in *install, args []string, stdout, stderr io.Writer) (int, error) {
+	args, asJSON, err := addedJSONFlag("sandbox allow", args, stderr)
+	if err != nil {
+		return 2, err
+	}
 	if len(args) < 2 {
 		return 2, errors.New("sandbox allow takes a session name and what to allow")
 	}
-	if _, err := sandboxOne(in, &manager.Request{Op: manager.OpAllow, Name: args[0], Allow: args[1:]}, stderr); err != nil {
+	r, err := sandboxOne(in, &manager.Request{Op: manager.OpAllow, Name: args[0], Allow: args[1:], Needs: jsonNeeds(asJSON)}, stderr)
+	if err != nil {
 		return 1, err
+	}
+	if asJSON {
+		return printJSON(stdout, schema.SandboxAllow{Schema: SchemaVersion, Session: sessionJSON(r.About), Allow: append([]string{}, r.Allow...)}, 0)
 	}
 	return 0, nil
 }
 
-func sandboxBlocked(in *install, args []string, stdout io.Writer) (int, error) {
+func sandboxBlocked(in *install, args []string, stdout, stderr io.Writer) (int, error) {
+	args, asJSON, err := addedJSONFlag("sandbox blocked", args, stderr)
+	if err != nil {
+		return 2, err
+	}
 	if len(args) != 1 {
 		return 2, errors.New("sandbox blocked takes one session name")
 	}
-	r, err := sandboxOne(in, &manager.Request{Op: manager.OpBlocked, Name: args[0]}, io.Discard)
+	r, err := sandboxOne(in, &manager.Request{Op: manager.OpBlocked, Name: args[0], Needs: jsonNeeds(asJSON)}, io.Discard)
 	if err != nil {
 		return 1, err
+	}
+	if asJSON {
+		return printJSON(stdout, blockedJSON(r), 0)
 	}
 	if len(r.Blocked) == 0 {
 		_, _ = fmt.Fprintln(stdout, "nothing blocked")
@@ -961,6 +1007,7 @@ func sandboxLifecycle(in *install, sub string, args []string, stdin io.Reader, s
 	fs := flag.NewFlagSet("sandbox "+sub, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	discard := fs.Bool("discard", false, "even though it has changes nobody applied")
+	asJSON := jsonFlag(fs)
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return 2, err
@@ -968,15 +1015,26 @@ func sandboxLifecycle(in *install, sub string, args []string, stdin io.Reader, s
 	if len(pos) != 1 {
 		return 2, fmt.Errorf("sandbox %s takes one session name", sub)
 	}
+	needs := jsonNeeds(*asJSON)
 	if sub == "start" {
+		needs = 0 // every manager says enough
+		if *asJSON {
+			stdin = nil // it asks nothing, also in a console
+		}
 		if err := ensureSandboxImage(in, stdin, stdout, stderr); err != nil {
 			return 1, err
 		}
 	}
 	op := map[string]manager.Op{"start": manager.OpStart, "stop": manager.OpStop, "rm": manager.OpRemove}[sub]
-	r, err := sandboxOne(in, &manager.Request{Op: op, Name: pos[0], Discard: *discard}, stderr)
+	r, err := sandboxOne(in, &manager.Request{Op: op, Name: pos[0], Discard: *discard, Needs: needs}, stderr)
 	if err != nil {
 		return 1, err
+	}
+	switch {
+	case *asJSON && sub == "start":
+		return printJSON(stdout, schema.SandboxStart{Schema: SchemaVersion, Session: sessionJSON(r.Session)}, 0)
+	case *asJSON:
+		return printJSON(stdout, schema.SandboxStop{Schema: SchemaVersion, Session: sessionJSON(r.About), Removed: r.Removed}, 0)
 	}
 	if r.Session != nil {
 		_, _ = fmt.Fprintf(stdout, "%s is running. `hyperbutler sandbox shell %s` opens a terminal.\n", r.Session.Name, r.Session.Name)

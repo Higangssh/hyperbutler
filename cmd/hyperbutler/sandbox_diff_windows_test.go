@@ -115,7 +115,7 @@ func TestDiffWithAnOlderManager(t *testing.T) {
 // TestApplyArguments: an empty --review is a script's missing ID, never a plain apply.
 func TestApplyArguments(t *testing.T) {
 	for _, bad := range []string{"work", "work --review=x", "work --review= --all", "--all", "work other --all"} {
-		if _, err := applyRequest(strings.Fields(bad), io.Discard); err == nil {
+		if _, _, err := applyRequest(strings.Fields(bad), io.Discard); err == nil {
 			t.Errorf("took %q", bad)
 		}
 	}
@@ -125,7 +125,7 @@ func TestApplyArguments(t *testing.T) {
 		"work --review x --all":          {Op: manager.OpApplyReview, Name: "work", Review: "x", All: true},
 		"--review x --path a --all work": {Op: manager.OpApplyReview, Name: "work", Review: "x", All: true, Paths: []string{"a"}},
 	} {
-		req, err := applyRequest(strings.Fields(args), io.Discard)
+		req, _, err := applyRequest(strings.Fields(args), io.Discard)
 		if err != nil || !reflect.DeepEqual(*req, want) {
 			t.Errorf("%q: %+v %v", args, req, err)
 		}

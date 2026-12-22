@@ -382,9 +382,12 @@ used (1 certificate, no error), and `ca-extra.pem` has one ACE, the user's; `uni
 ## --json (REQ-UX-008)
 
 `status`, `version`, `config list`, `config get`, `config path`, `diagnose`, `uninstall`,
-`doctor`, `import`, `sandbox run --detach` and `sandbox task start|ls|wait|stop` take `--json`.
+`doctor`, `import`, `sandbox run --detach`, `sandbox task start|ls|wait|stop` and `sandbox
+ls|start|stop|rm|diff|apply|commits|allow|blocked` take `--json`.
 Every document is one object with `"schema": 1`. Within a schema version fields are only added;
-removing or renaming one means a new version.
+removing or renaming one means a new version. A document is UTF-8, and characters that do not
+print are `\u` escapes in it. (Windows PowerShell reads a program's output in the console's code
+page: set `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first.)
 `cmd/hyperbutler/schema_test.go` pins every field name, so a change fails the tests.
 
 - `version`: `schema`, `version`, `goVersion`, `os`, `arch`, `imagePinned`, and `revision`,
@@ -504,6 +507,49 @@ removing or renaming one means a new version.
   `kept`, `mode`, `memoryMB`, `created`), `files` and `bytes` (what was copied), `skipped` (what
   was left out: `path`, `reason`) and `task`, as above. When the command exits with 4, because the
   session did not take the task, it and `task start` still print the document.
+- The other `sandbox` commands (added 2026-12-22, REQ-SBX-014). Each document but that of `ls` has
+  `session`, with the fields above and `task`, the session's newest task, if it has one. An error
+  is text on standard error with an exit code that is not 0, and standard output is then empty,
+  except after an `apply` as said below. Lists are `[]` when they are empty.
+  - `sandbox ls`: `schema` and `sessions`, the oldest first.
+  - `sandbox start`: `schema` and `session`.
+  - `sandbox stop` and `rm`: `schema`, `session` as it ended, and `removed`: it is deleted, as
+    `stop` does with an unnamed session.
+  - `sandbox diff`: `schema`, `session`, `changes` and, as the last field, `review`, the ID for
+    `apply --review`. With `--stat` there is no `review`, and no change has a `text` or is `whole`.
+    Each change has `path`, `kind` (`added`, `modified`, `deleted`), `conflict` (the file changed
+    on this computer since the copy), `binary`, `added` and `removed` (lines), `whole` (`text`
+    shows all of it), and when there is one `risk` (why it can run code later), `refused` (why it
+    can never be applied) and `text`. `apply --all` takes a change that is `whole` and has neither
+    `risk` nor `refused`; name others with `--path`. Names and text are the session's, escaped as
+    in the printed diff: a backslash is `\\` and a control character such as `\u001b`. So `text`
+    is for reading, and is no patch. `path` is what `--path` takes, and the file's own name unless
+    the change is `refused`. All `text` together is at most about 17 MiB.
+  - `sandbox apply` (it needs `--review`): `schema`, `session`, `review`, `ok` and `changes`, each
+    with `path` (as in the diff, or as `--path` had it), `applied`, and if that is false `reason`
+    and `error`, which says it in words. If `ok` is false, the exit code is 1 and the document is
+    there all the same: some changes may be in the project. With `--all`, a change that is
+    `refused` in the diff or was applied before is not in the list. Reasons:
+
+    | `reason` | Meaning |
+    |---|---|
+    | `risk`, `not-shown` | `--all` does not take it; read it and name it with `--path` |
+    | `conflict` | the file changed on this computer since the copy |
+    | `stale` | another version of it was applied since this review; run `diff` again |
+    | `already-applied` | it was named, and it is done |
+    | `refused` | it can never be applied |
+    | `not-in-review` | the review has no such path |
+    | `failed` | it could not be written |
+  - `sandbox commits`: `schema`, `session`, `commits` (`commit`, the whole ID, and `subject`,
+    escaped; the newest 20 that the project's HEAD does not have), `more` (there are others, or
+    git could not list them) and, if something was fetched, `branch` and `commit`, where the
+    branch is now.
+  - `sandbox allow`: `schema`, `session` and `allow`, all that the session may reach besides its
+    mode's own list, in the order it was added.
+  - `sandbox blocked`: `schema`, `session`, `blocked` (`name`, `kind`, `count`) and `unlisted`, how
+    many refusals had no more room in the list. In the `open` mode nothing is refused. Kinds:
+    `query`, `query-type`, `wildcard-cap`, `private-answer`, `address`, `port`, `server-name`,
+    `no-server-name`, `ech`, `not-tls`, `bad-hello`, `http-host`, `udp`.
 
 ## Tests and fuzzing
 

@@ -31,7 +31,8 @@ const (
 	OpDiff   Op = "diff"
 	// OpPrinted follows OpDiff's reply on the same connection, once the client has printed
 	// it: only then is it a review that can be applied. Review is that reply's ID, which a
-	// client that did not wait for the reply cannot name.
+	// client that did not wait for the reply cannot name. `diff --json` sends it before it
+	// prints: its document ends with the ID, which nobody has who did not get the rest.
 	OpPrinted Op = "printed"
 	// OpApply writes from the last review that was printed to a console.
 	OpApply Op = "apply"
@@ -72,9 +73,12 @@ const (
 )
 
 // Protocol is the number that this manager answers a ping with. It goes up when a request is
-// added: a manager refuses one that it does not know, and ignores a field that it does not
-// know. The manager of v0.4 gives none, which reads as 0.
-const Protocol = 1
+// added, or something in a reply that a client cannot do without (Request.Needs): a manager
+// refuses a request that it does not know, and ignores a field that it does not know. The
+// manager of v0.4 gives none, which reads as 0. 1 added the tasks and the review IDs, 2 what
+// `--json` prints: About, Removed, Commit, Log, LogMore, Allow, and Named and Reason of an
+// Outcome.
+const Protocol = 2
 
 // needs is the lowest protocol of a manager that knows the request.
 func (op Op) needs() int {
@@ -89,6 +93,10 @@ func (op Op) needs() int {
 type Request struct {
 	Op   Op     `json:"op"`
 	Name string `json:"name,omitempty"`
+
+	// Needs is the lowest protocol of a manager whose reply has what this client reads. It is
+	// not sent: Do refuses instead, before anything has happened.
+	Needs int `json:"-"`
 
 	// OpRun.
 	Dir      string   `json:"dir,omitempty"`
@@ -156,11 +164,15 @@ type Reply struct {
 	// can end with the program that started it.
 	JobBound bool `json:"jobBound,omitempty"`
 
-	Session  *Info     `json:"session,omitempty"`  // OpRun, OpStart
-	Sessions []Info    `json:"sessions,omitempty"` // OpList, OpQuitIfIdle
-	Skipped  []Skipped `json:"skipped,omitempty"`  // OpRun
-	Files    int       `json:"files,omitempty"`    // OpRun
-	Bytes    int64     `json:"bytes,omitempty"`    // OpRun
+	Session  *Info  `json:"session,omitempty"`  // OpRun, OpStart
+	Sessions []Info `json:"sessions,omitempty"` // OpList, OpQuitIfIdle
+	// About is the session after a request about one that is there already. It is not Session,
+	// which an older client takes for a session that has just started.
+	About   *Info     `json:"about,omitempty"`
+	Removed bool      `json:"removed,omitempty"` // OpStop, OpRemove: the session is deleted
+	Skipped []Skipped `json:"skipped,omitempty"` // OpRun
+	Files   int       `json:"files,omitempty"`   // OpRun
+	Bytes   int64     `json:"bytes,omitempty"`   // OpRun
 
 	Items    []DiffItem `json:"items,omitempty"`    // OpDiff
 	Review   string     `json:"review,omitempty"`   // OpDiff: the review's ID; none for StatOnly
@@ -168,6 +180,13 @@ type Reply struct {
 
 	Branch  string `json:"branch,omitempty"`  // OpCommits
 	Commits string `json:"commits,omitempty"` // OpCommits: git's words
+	// OpCommits: the commit that the branch is at now, its newest commits that the project's
+	// HEAD does not have, and whether there are more, or git could not list them.
+	Commit  string   `json:"commit,omitempty"`
+	Log     []Commit `json:"log,omitempty"`
+	LogMore bool     `json:"logMore,omitempty"`
+
+	Allow []string `json:"allow,omitempty"` // OpAllow: all that the session may reach besides its mode's list
 
 	Blocked     []Blocked `json:"blocked,omitempty"`
 	BlockedLost uint64    `json:"blockedLost,omitempty"`
@@ -226,10 +245,35 @@ type DiffItem struct {
 	Conflict bool `json:"conflict,omitempty"`
 }
 
-// Outcome is what apply did to one path.
+// Outcome is what apply did to one path. Error says in words why it was not applied, and Reason
+// in one of the words below.
 type Outcome struct {
-	Path  string `json:"path"`
-	Error string `json:"error,omitempty"`
+	Path string `json:"path"` // for a person: a long one is cut
+	// Named is the path as DiffItem.Path or Request.Paths has it.
+	Named  string `json:"named,omitempty"`
+	Error  string `json:"error,omitempty"`
+	Reason Reason `json:"reason,omitempty"`
+}
+
+// Reason is why a change was not applied.
+type Reason string
+
+// The reasons. A script matches on them (docs/research/settings.md).
+const (
+	ReasonRefused     Reason = "refused"         // it can never be applied: DiffItem.Refused
+	ReasonApplied     Reason = "already-applied" // an apply since the review wrote the same
+	ReasonStale       Reason = "stale"           // an apply since the review wrote another version
+	ReasonRisk        Reason = "risk"            // --all leaves it out: DiffItem.Risk
+	ReasonNotShown    Reason = "not-shown"       // --all leaves it out: DiffItem.Unshown
+	ReasonNotInReview Reason = "not-in-review"   // no such path
+	ReasonConflict    Reason = "conflict"        // the file changed on this computer since the copy
+	ReasonFailed      Reason = "failed"          // it could not be written
+)
+
+// Commit is a commit that the session made. Its Subject is escaped.
+type Commit struct {
+	Commit  string `json:"commit"`
+	Subject string `json:"subject"`
 }
 
 // Blocked is a name or address the session asked for and did not get; Name is escaped.

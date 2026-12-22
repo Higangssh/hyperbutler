@@ -21,7 +21,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -453,6 +455,9 @@ func info(s *sess) Info {
 	}
 	return in
 }
+
+// about is info for Reply.About.
+func about(s *sess) *Info { in := info(s); return &in }
 
 func (m *Manager) list() Reply {
 	m.mu.Lock()
@@ -973,7 +978,7 @@ func (m *Manager) stop(ctx context.Context, s *sess, discard, remove bool, progr
 		m.forget(s)
 		s.sent, s.rec.Sent = nil, nil
 	}
-	return Reply{}, nil
+	return Reply{About: about(s), Removed: gone}, nil
 }
 
 // headCommit asks the guest where HEAD is, "" when that is not past the copy.
@@ -1091,7 +1096,7 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 		return Reply{}, nil, err
 	}
 	defer func() { _ = root.Close() }()
-	r := Reply{Items: make([]DiffItem, 0, len(items))}
+	r := Reply{About: about(s), Items: make([]DiffItem, 0, len(items))}
 	shown := make(map[string]bool, len(items))
 	text := 0
 	for _, it := range items {
@@ -1199,7 +1204,10 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 	for _, p := range req.Paths {
 		want[p] = true
 	}
-	var r Reply
+	r := Reply{About: about(s)}
+	not := func(it session.Item, why Reason, words string) {
+		r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Named: review.Escape(it.Path), Error: words, Reason: why})
+	}
 	var changes []apply.Change
 	for _, it := range from.items {
 		named := want[review.Escape(it.Path)]
@@ -1209,25 +1217,28 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 		case !named && !req.All:
 		case it.Refused != "":
 			if named {
-				r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: it.Refused})
+				not(it, ReasonRefused, it.Refused)
 			}
 		case same:
 			if named {
-				r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "this change was applied already"})
+				not(it, ReasonApplied, "this change was applied already")
 			}
 		case other:
-			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "another version of it was applied since this review; `hyperbutler sandbox diff " + s.rec.Name + "` shows what is left"})
+			not(it, ReasonStale, "another version of it was applied since this review; `hyperbutler sandbox diff "+s.rec.Name+"` shows what is left")
 		case it.Risk != "" && !named:
 			// Each of these can run code later: --all does not take them.
-			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: it can run code or redirect a tool (" + string(it.Risk) + "); name it with --path after reading it"})
+			not(it, ReasonRisk, "not applied: it can run code or redirect a tool ("+string(it.Risk)+"); name it with --path after reading it")
 		case !named && !from.shown[it.Path]:
-			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: the review did not show all of it; name it with --path"})
+			not(it, ReasonNotShown, "not applied: the review did not show all of it; name it with --path")
 		default:
 			changes = append(changes, it.Change)
 		}
 	}
-	for p := range want {
-		r.Outcomes = append(r.Outcomes, Outcome{Path: review.Escape(p), Error: "not in this review; its paths are written as diff prints them"})
+	for _, p := range req.Paths { // in the order asked
+		if want[p] {
+			delete(want, p)
+			r.Outcomes = append(r.Outcomes, Outcome{Path: review.Escape(p), Named: p, Error: "not in this review; its paths are written as diff prints them", Reason: ReasonNotInReview})
+		}
 	}
 	done, err := apply.Apply(s.rec.Dir, changes)
 	if err != nil {
@@ -1235,11 +1246,14 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 	}
 	written := map[string]bool{}
 	for _, o := range done {
-		out := Outcome{Path: review.Escape(o.Path)}
-		if o.Err != nil {
-			out.Error = review.Shorten(o.Err.Error(), 400)
-		} else {
+		out := Outcome{Path: review.Escape(o.Path), Named: review.Escape(o.Path)}
+		switch {
+		case o.Err == nil:
 			written[o.Path] = true
+		case errors.Is(o.Err, apply.ErrConflict):
+			out.Error, out.Reason = review.Shorten(o.Err.Error(), 400), ReasonConflict
+		default:
+			out.Error, out.Reason = review.Shorten(o.Err.Error(), 400), ReasonFailed
 		}
 		r.Outcomes = append(r.Outcomes, out)
 	}
@@ -1344,7 +1358,7 @@ func (m *Manager) commits(ctx context.Context, s *sess, branch string) (Reply, e
 		return Reply{}, err
 	}
 	if b == nil {
-		return Reply{Commits: "no new commits"}, nil
+		return Reply{About: about(s), Commits: "no new commits"}, nil
 	}
 	name := b.path
 	defer func() { _ = os.Remove(name) }()
@@ -1364,17 +1378,46 @@ func (m *Manager) commits(ctx context.Context, s *sess, branch string) (Reply, e
 	if err := m.store.save(s.rec); err != nil {
 		return Reply{}, err
 	}
-	log, err := m.gitOut(ctx, s.rec.Dir, "log", "-n", "20", "--format=%h %s", "refs/heads/"+branch, "^HEAD")
+	r := Reply{About: about(s), Branch: branch, Commit: b.commit}
+	// One more than is listed says whether there are more.
+	log, err := m.gitOut(ctx, s.rec.Dir, "log", "-n", strconv.Itoa(maxLog+1), "--format="+logFormat, "refs/heads/"+branch, "^HEAD")
 	if err != nil {
-		return Reply{Branch: branch}, nil //nolint:nilerr // the fetch worked; the list is a courtesy
+		r.LogMore = true
+		return r, nil //nolint:nilerr // the fetch worked; the list is a courtesy
 	}
+	r.Commits, r.Log, r.LogMore = readLog(log)
+	return r, nil
+}
+
+const (
+	// maxLog is how many commits a fetch lists.
+	maxLog    = 20
+	logFormat = "%h %H %s"
+)
+
+// readLog reads git's list of commits in logFormat: the first maxLog as text, a line each with
+// the short name and the subject, and as data, and whether there are more. The subjects are the
+// guest's. A line that is no commit, which some git settings add, is in the text alone.
+func readLog(out string) (text string, commits []Commit, more bool) {
 	var sb strings.Builder
-	for line := range strings.SplitSeq(strings.TrimRight(log, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(out, "\n"), "\n") {
+		short, rest, _ := strings.Cut(line, " ")
+		id, subject, ok := strings.Cut(rest, " ")
+		if ok && commitRE.MatchString(id) && strings.HasPrefix(id, short) {
+			if len(commits) == maxLog {
+				more = true
+				break
+			}
+			line = short + " " + subject
+			commits = append(commits, Commit{Commit: id, Subject: review.Escape(subject)})
+		}
 		sb.WriteString(review.Escape(line))
 		sb.WriteByte('\n')
 	}
-	return Reply{Branch: branch, Commits: sb.String()}, nil
+	return sb.String(), commits, more
 }
+
+var commitRE = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 func (m *Manager) allow(s *sess, entries []string) (Reply, error) {
 	s.mu.Lock()
@@ -1398,16 +1441,17 @@ func (m *Manager) allow(s *sess, entries []string) (Reply, error) {
 		}
 	}
 	s.rec.Allow = append(s.rec.Allow, entries...)
-	return Reply{}, m.store.save(s.rec)
+	return Reply{About: about(s), Allow: slices.Clone(s.rec.Allow)}, m.store.save(s.rec)
 }
 
 func (m *Manager) blocked(s *sess) (Reply, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	r := Reply{About: about(s)}
 	if s.policy == nil {
-		return Reply{}, nil
+		return r, nil
 	}
-	r := Reply{BlockedLost: s.policy.BlockedLost()}
+	r.BlockedLost = s.policy.BlockedLost()
 	for _, b := range s.policy.Blocked() {
 		r.Blocked = append(r.Blocked, Blocked{Name: b.Name, Kind: b.Kind, Count: b.Count})
 	}

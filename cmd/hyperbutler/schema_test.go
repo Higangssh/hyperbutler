@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/Higangssh/hyperbutler/internal/config"
 	"github.com/Higangssh/hyperbutler/internal/dockerenv"
@@ -147,6 +148,28 @@ func TestSchemaFields(t *testing.T) {
 		Session: schema.SandboxSession{Name: "s", Dir: "d", Running: true, Kept: true, Mode: "dev", MemoryMB: 1, Created: now}},
 		taskKeys("task.", "schema", "session", "files", "bytes", "skipped", "skipped[].path", "skipped[].reason", "task",
 			"session.name", "session.dir", "session.running", "session.kept", "session.mode", "session.memoryMB", "session.created"))
+
+	sess := schema.SandboxSession{Name: "s", Dir: "d", Running: true, Kept: true, Mode: "dev", MemoryMB: 1, Created: now, Task: &tk}
+	sessKeys := func(at string, more ...string) []string {
+		for _, k := range []string{"name", "dir", "running", "kept", "mode", "memoryMB", "created", "task"} {
+			more = append(more, at+k)
+		}
+		return taskKeys(at+"task.", more...)
+	}
+	checkKeys(t, "sandbox ls", schema.SandboxList{Schema: 1, Sessions: []schema.SandboxSession{sess}}, sessKeys("sessions[].", "schema", "sessions"))
+	checkKeys(t, "sandbox start", schema.SandboxStart{Schema: 1, Session: sess}, sessKeys("session.", "schema", "session"))
+	checkKeys(t, "sandbox stop and rm", schema.SandboxStop{Schema: 1, Session: sess, Removed: true}, sessKeys("session.", "schema", "session", "removed"))
+	checkKeys(t, "sandbox diff", schema.SandboxDiff{Schema: 1, Session: sess, Review: "r", Changes: []schema.SandboxChange{{Path: "p", Kind: "added", Risk: "r", Refused: "r",
+		Conflict: true, Binary: true, Added: 1, Removed: 1, Whole: true, Text: "t"}}},
+		sessKeys("session.", "schema", "session", "changes", "review", "changes[].path", "changes[].kind", "changes[].risk", "changes[].refused", "changes[].conflict",
+			"changes[].binary", "changes[].added", "changes[].removed", "changes[].whole", "changes[].text"))
+	checkKeys(t, "sandbox apply", schema.SandboxApply{Schema: 1, Session: sess, Review: "r", OK: true, Changes: []schema.SandboxApplied{{Path: "p", Applied: true, Reason: "r", Error: "e"}}},
+		sessKeys("session.", "schema", "session", "review", "ok", "changes", "changes[].path", "changes[].applied", "changes[].reason", "changes[].error"))
+	checkKeys(t, "sandbox commits", schema.SandboxCommits{Schema: 1, Session: sess, Branch: "b", Commit: "c", Commits: []schema.SandboxCommit{{Commit: "c", Subject: "s"}}, More: true},
+		sessKeys("session.", "schema", "session", "branch", "commit", "commits", "commits[].commit", "commits[].subject", "more"))
+	checkKeys(t, "sandbox allow", schema.SandboxAllow{Schema: 1, Session: sess, Allow: []string{"h"}}, sessKeys("session.", "schema", "session", "allow"))
+	checkKeys(t, "sandbox blocked", schema.SandboxBlocked{Schema: 1, Session: sess, Blocked: []schema.SandboxBlockedName{{Name: "n", Kind: "k", Count: 1}}, Unlisted: 1},
+		sessKeys("session.", "schema", "session", "blocked", "blocked[].name", "blocked[].kind", "blocked[].count", "unlisted"))
 }
 
 // TestUninstallKinds pins the values of uninstall's item kinds, which scripts match on,
@@ -186,6 +209,13 @@ func TestSchemaAlwaysThere(t *testing.T) {
 		"tasks": {schema.SandboxTasks{}, []string{"schema", "tasks"}},
 		"wait":  {schema.SandboxWait{}, []string{"schema", "timedOut", "tasks"}},
 		"run":   {schema.SandboxRun{}, []string{"schema", "session", "files", "bytes", "skipped", "task", "session.running", "session.kept"}},
+		"stop":  {schema.SandboxStop{}, []string{"schema", "session", "session.running", "removed"}},
+		"diff": {schema.SandboxDiff{Changes: make([]schema.SandboxChange, 1)}, []string{"schema", "session", "changes", "changes[].path", "changes[].kind",
+			"changes[].conflict", "changes[].binary", "changes[].added", "changes[].removed", "changes[].whole"}},
+		"apply":   {schema.SandboxApply{Changes: make([]schema.SandboxApplied, 1)}, []string{"schema", "session", "review", "ok", "changes", "changes[].path", "changes[].applied"}},
+		"commits": {schema.SandboxCommits{}, []string{"schema", "session", "commits", "more"}},
+		"allow":   {schema.SandboxAllow{}, []string{"schema", "session", "allow"}},
+		"blocked": {schema.SandboxBlocked{}, []string{"schema", "session", "blocked", "unlisted"}},
 	} {
 		got := jsonKeys(t, c.v)
 		for _, w := range c.want {
@@ -194,6 +224,37 @@ func TestSchemaAlwaysThere(t *testing.T) {
 			}
 		}
 	}
+}
+
+// FuzzEncodeJSON: whatever a name or a text holds, the document reads back as the encoder of the
+// standard library has it, and is safe to print.
+func FuzzEncodeJSON(f *testing.F) {
+	for _, s := range []string{"", `C:\src <a> && b`, "\x1b[2J\x7f\u0085\u009b", "\u202e\u2066\u200d\ufeff\u2028", "\xff\xc3(", "\U000e0001\U0001f600", `\u202e`, "\u00a0\u3000 \u4e16"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		in := map[string]any{s: []any{s, "x" + s}}
+		b, err := encodeJSON(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range string(b) {
+			if r != '\n' && !unicode.IsPrint(r) {
+				t.Fatalf("%U in %q", r, b)
+			}
+		}
+		plain, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want any
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatalf("%v: %q", err, b)
+		}
+		if err := json.Unmarshal(plain, &want); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%v\n got %q\nwant %q", err, got, want)
+		}
+	})
 }
 
 func TestVersionInfo(t *testing.T) {

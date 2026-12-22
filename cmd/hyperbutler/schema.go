@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"runtime"
 	"runtime/debug"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/Higangssh/hyperbutler/internal/config"
 	"github.com/Higangssh/hyperbutler/internal/engine"
@@ -176,10 +180,36 @@ func cmdVersion(args []string, stdout, stderr io.Writer) error {
 
 // writeJSON prints v as indented JSON.
 func writeJSON(w io.Writer, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
+	b, err := encodeJSON(v)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "%s\n", b)
+	_, err = w.Write(b)
 	return err
+}
+
+// encodeJSON is v as indented JSON and a newline. Characters that do not print, such as the ones
+// that turn the direction of text, are written as \u escapes: a document can hold names from a
+// project or a session, and it can end up on a terminal. The value stays the same. So it does
+// with <, > and &, which a diff is full of and which are left readable.
+func encodeJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	if err := e.Encode(v); err != nil {
+		return nil, err
+	}
+	out := make([]byte, 0, b.Len())
+	for _, r := range b.String() {
+		// Below 0x7f the encoder has done it, and the rest is only ever inside a string.
+		if r < 0x7f || unicode.IsPrint(r) {
+			out = utf8.AppendRune(out, r)
+			continue
+		}
+		for _, u := range utf16.AppendRune(nil, r) {
+			out = fmt.Appendf(out, `\u%04x`, u)
+		}
+	}
+	return out, nil
 }

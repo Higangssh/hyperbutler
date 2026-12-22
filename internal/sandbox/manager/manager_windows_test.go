@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,6 +38,8 @@ type fakeVM struct {
 	mu   sync.Mutex
 	base workspace.Baseline
 	head string
+	// bundle is what the guest sends for its commits; none if it is empty.
+	bundle []byte
 	// stall makes the review port accept and then say nothing.
 	stall bool
 	wg    sync.WaitGroup
@@ -149,6 +152,15 @@ func (v *fakeVM) serve(port uint32, c net.Conn) {
 		}
 		if t == ctl.TypeHead && v.head != "" {
 			_ = ctl.WriteFrame(c, ctl.TypeOutput, []byte(v.head))
+			_ = ctl.WriteFrame(c, ctl.TypeExit, ctl.Exit(0))
+			return
+		}
+		if t == ctl.TypeBundleOut && len(v.bundle) > 0 {
+			for b := range slices.Chunk(v.bundle, ctl.MaxData) {
+				if ctl.WriteFrame(c, ctl.TypeOutput, b) != nil {
+					return
+				}
+			}
 			_ = ctl.WriteFrame(c, ctl.TypeExit, ctl.Exit(0))
 			return
 		}

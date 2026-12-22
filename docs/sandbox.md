@@ -156,8 +156,9 @@ reviewed.
 
 ### In a script
 
-Every task command but `logs` takes `--json` ([the fields](research/settings.md#--json-req-ux-008)),
-and none of them asks anything.
+Every command but the terminals, `install` and `task logs` takes `--json` ([the
+fields](research/settings.md#--json-req-ux-008)), and asks nothing then. The task commands never do.
+Standard output has one document, and errors are text on standard error.
 
 | Exit code | Meaning |
 |---|---|
@@ -216,6 +217,19 @@ pipe too. The ID stands for exactly what that `diff` read. hyperbutler keeps the
 each kind until the session stops; the ID of an older one writes nothing. You can apply a review
 in parts, and the ID stays the same. If you apply from both, the first one wins for a file: the
 other review's version of it is then refused, and a new `diff` shows what is left.
+
+For a program, or an agent that reads the changes for you, `diff --json` prints one document with
+every change and, at its end, the ID. It never changes what your own plain `apply` writes, also if
+you run it in a console. `apply --json` takes only a review that is named:
+
+```powershell
+hyperbutler sandbox diff work --json > changes.json
+hyperbutler sandbox apply work --review 3f9a... --path src/app.js --json
+```
+
+If a change could not be applied, the exit code is 1 and the document still says what became of
+each. An ID proves that the changes were read out, not that anybody judged them: what is said
+[above](#in-a-script) about scripts that apply holds here too.
 
 What the review says:
 

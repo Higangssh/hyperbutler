@@ -230,12 +230,17 @@ func (c *Client) keptBy(all []Info) {
 	}
 }
 
-// tooOld is the error for a request that this manager does not know.
-func (c *Client) tooOld() error {
-	if len(c.busy) == 0 {
-		return errors.New("the running sandbox manager is from an older hyperbutler, which does not know this command, and it is busy; run this again")
+// tooOld is the error for a request that this manager does not know, or whose reply would not
+// have what the client needs.
+func (c *Client) tooOld(op Op) error {
+	what := "does not know this command"
+	if op.needs() <= c.protocol {
+		what = "cannot answer this command with --json, only without it"
 	}
-	return fmt.Errorf("the running sandbox manager is from an older hyperbutler, which does not know this command. It is replaced once no session runs: `hyperbutler sandbox stop` these first: %s", strings.Join(c.busy, ", "))
+	if len(c.busy) == 0 {
+		return fmt.Errorf("the running sandbox manager is from an older hyperbutler, which %s, and it is busy; run this again", what)
+	}
+	return fmt.Errorf("the running sandbox manager is from an older hyperbutler, which %s. It is replaced once no session runs: `hyperbutler sandbox stop` these first: %s", what, strings.Join(c.busy, ", "))
 }
 
 // Dial connects to the manager, whichever it is, for a request that every one knows. A pipe
@@ -284,8 +289,8 @@ func (c *Client) Close() error { return c.c.Close() }
 
 // Do sends req and returns its reply, telling progress what the manager says meanwhile.
 func (c *Client) Do(req *Request, progress func(string)) (Reply, error) {
-	if req.Op.needs() > c.protocol {
-		return Reply{}, c.tooOld()
+	if max(req.Op.needs(), req.Needs) > c.protocol {
+		return Reply{}, c.tooOld(req.Op)
 	}
 	j, err := json.Marshal(req)
 	if err != nil {

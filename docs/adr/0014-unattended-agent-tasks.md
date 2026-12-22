@@ -468,6 +468,41 @@ In the private `sandbox` folder, next to the session's record:
   ID.
 - `apply --json` needs `--review`.
 
+Decided while building it (2026-12-22). The fields are in
+[settings.md](../research/settings.md#--json-req-ux-008).
+
+- **Every document says which session it is about,** with the same `session` object as `run
+  --detach` has. It now also has the newest task. So a program that applies sees which folder it
+  wrote to, and one that reads an empty `blocked` sees whether the mode was `open`.
+- **The ID ends the `diff` document,** and the manager keeps the review before the document is
+  printed; a printed `diff` does it the other way round. A program that has the ID can use it at
+  once, and one that got only a part of the changes has no ID. If the manager does not keep the
+  review, nothing is printed and the code is 1. If the output ends early, a review stays that
+  nobody can name; it replaces the last one of a pipe, but never a person's.
+- **Names and diff text are escaped as in the printed review,** so a program, or an agent that
+  reads for a person, sees the hidden characters too. The `path` of a change that can be applied
+  is never altered by this, so it is the file's name. `text` is for reading and is no patch.
+  Characters in any `--json` document that do not print, such as those that turn the direction
+  of text, are written as `\u` escapes, because a document can end up on a terminal.
+- **A change says whether `text` is all of it** (`whole`). `apply --all` takes a change that is
+  `whole` and has no `risk` and no `refused`.
+- **A partial `apply` prints its document and returns 1.** Each change that was tried or named has
+  its outcome, and one that was not applied a `reason` in one word, so nobody has to read the
+  prose in `error`. The same goes for an apply that wrote files and then could not record that:
+  `ok` is false, and standard error has the error. If nothing was tried (an unknown ID, for
+  example), there is no document. `--all` leaves out without a word what is `refused` or was
+  applied before, as without `--json`.
+- **`stop` and `rm` say whether the session is deleted** (`removed`), since `stop` deletes an
+  unnamed one. `allow` prints the whole list that the session has now, not only what was added.
+  `commits` lists 20 commits with their whole IDs, and `more` says that there are others.
+- `start --json` does not offer the image's download. It fails and names `sandbox install`, as
+  `run --detach` does.
+- Without `--json`, `ls`, `allow` and `blocked` read their arguments as before: `ls` ignores
+  extra ones. With it, a wrong argument is code 2.
+- The manager's protocol is now 2. A document needs things that an older manager does not say.
+  If one still runs because a session does, `--json` fails before anything has happened, and the
+  error says so; the text commands go on working. `ls` and `start` work with every manager.
+
 ### Phase 3: a record of what a task did
 
 `hyperbutler sandbox record REF [--json]` keeps two sources apart, in the text and in the JSON:
