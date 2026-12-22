@@ -1070,12 +1070,12 @@ func (m *Manager) changesLocked(ctx context.Context, s *sess) ([]session.Item, e
 			host, ok := hostFile(root, it.Path)
 			key := review.FoldKey(it.Path)
 			if it.Change.Delete {
-				if to, both := written[key]; !ok || both && renamed(it.Path, to) {
+				if to, both := written[key]; !isHere(root, it.Path) || both && renamed(it.Path, to) {
 					continue
 				}
 			} else if ok && bytes.Equal(host, it.Change.Data) && spelledHere(root, it.Path, names) {
 				continue
-			} else if from, both := gone[key]; both && it.Change.Base == nil && renamed(from.Path, it.Path) {
+			} else if from, both := gone[key]; both && it.Change.Base == nil && renamed(from.Path, it.Path) && sameHere(root, from.Path, it.Path) {
 				// The same file, renamed here too: what is known of it goes with the name.
 				if was, ok := s.sent[from.Path]; ok {
 					s.sent[it.Path] = was
@@ -1113,20 +1113,33 @@ func spelledHere(root *os.Root, p string, names map[string]map[string]bool) bool
 	return true
 }
 
-// oneFile reports whether two paths may name one file in the project. FoldKey takes some
-// names for one that NTFS keeps apart, and a folder can be case-sensitive.
-func oneFile(project, a, b string) bool {
+// isHere reports whether something has this name here, whether it can be read or not.
+func isHere(root *os.Root, p string) bool {
+	_, err := root.Lstat(filepath.FromSlash(p))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// sameHere reports whether Windows opens one file by both names. FoldKey takes some names
+// for one that NTFS keeps apart, and a folder can be case-sensitive.
+func sameHere(root *os.Root, a, b string) bool {
+	fa, errA := root.Lstat(filepath.FromSlash(a))
+	fb, errB := root.Lstat(filepath.FromSlash(b))
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
+}
+
+// maybeOneFile is sameHere for a project that is not open, and true when it cannot tell.
+func maybeOneFile(project, a, b string) bool {
 	root, err := os.OpenRoot(project)
 	if err != nil {
 		return true
 	}
 	defer func() { _ = root.Close() }()
-	fa, errA := root.Lstat(filepath.FromSlash(a))
-	fb, errB := root.Lstat(filepath.FromSlash(b))
-	if errors.Is(errA, fs.ErrNotExist) || errors.Is(errB, fs.ErrNotExist) {
+	if !isHere(root, a) || !isHere(root, b) {
 		return false
 	}
-	return errA != nil || errB != nil || os.SameFile(fa, fb)
+	_, errA := root.Lstat(filepath.FromSlash(a))
+	_, errB := root.Lstat(filepath.FromSlash(b))
+	return errA != nil || errB != nil || sameHere(root, a, b)
 }
 
 // hostFile reads a project file for comparison, not following a link out of the project.
@@ -1300,7 +1313,7 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 		case it.Risk != "" && !named:
 			// Each of these can run code later: --all does not take them.
 			not(it, ReasonRisk, "not applied: it can run code or redirect a tool ("+string(it.Risk)+"); name it with --path after reading it")
-		case !named && it.Change.Delete && respelled && oneFile(s.rec.Dir, it.Path, renamed.Path):
+		case !named && it.Change.Delete && respelled && maybeOneFile(s.rec.Dir, it.Path, renamed.Path):
 			// On its own this deletes the file, and its new name may be held back below.
 			not(it, ReasonCollision, "not applied: the session has it as "+renamed.Shown+", which is the same name for Windows; rename it here yourself if you want that")
 		case !named && !from.shown[it.Path]:
