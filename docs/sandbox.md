@@ -96,6 +96,10 @@ takes only what `diff` showed whole: name a binary file, or a change too long to
 - **NOT APPLICABLE**: a name Windows could misread, a symbolic link, a file over 64 MiB, or
   anything inside `.git`. It is listed and never written.
 
+A new name that differs only in letter case (`readme.md` to `README.md`) is a deletion and an
+addition in the session and one file for Windows. `diff` lists both and `apply --all` takes
+neither. Rename the file here yourself, and the next `diff` no longer lists the change.
+
 Names and text from the session are shown escaped, so a file name cannot move the cursor,
 reverse the text or pretend to be another file.
 

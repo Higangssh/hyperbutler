@@ -2,6 +2,7 @@ package manager
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -61,10 +62,14 @@ func TestRenameInLetterCaseKeepsTheFile(t *testing.T) {
 			}
 			left := r.must(Request{Op: OpDiff, Name: n}).Items
 			if c.text != "" {
-				if len(left) != 1 || left[0].Path != c.new || left[0].Kind != "added" {
+				if len(left) != 1 || left[0].Path != c.new || left[0].Conflict {
 					t.Errorf("the next diff shows %+v", left)
 				}
-				return
+				out := r.must(Request{Op: OpApply, Name: n, Paths: []string{c.new}}).Outcomes
+				if len(out) != 1 || out[0].Error != "" || r.read(c.new) != c.text {
+					t.Errorf("%+v, and the file has %q", out, r.read(c.new))
+				}
+				left = r.must(Request{Op: OpDiff, Name: n}).Items
 			}
 			if len(left) != 0 {
 				t.Errorf("the next diff still shows %+v", left)
@@ -94,5 +99,53 @@ func TestDeleteOfARenamedFileByName(t *testing.T) {
 	}
 	if left := r.must(Request{Op: OpDiff, Name: n}).Items; r.read("Case.txt") != "mine\n" || len(left) != 0 {
 		t.Errorf("%q, and the next diff shows %+v", r.read("Case.txt"), left)
+	}
+}
+
+// TestTwoFilesOfAlmostOneName: names that fold to one and are two files here, since NTFS
+// folds fewer letters or the folder is case-sensitive. The deletion stays listed until that
+// file is gone.
+func TestTwoFilesOfAlmostOneName(t *testing.T) {
+	for name, c := range map[string]struct {
+		old, new  string
+		sensitive bool
+	}{
+		"letters that NTFS keeps apart": {"\u0131.txt", "i.txt", false},
+		"a case-sensitive folder":       {"case.txt", "Case.txt", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			if c.sensitive {
+				r.project = t.TempDir()
+				if out, err := exec.Command("fsutil", "file", "setCaseSensitiveInfo", r.project, "enable").CombinedOutput(); err != nil {
+					t.Skipf("no case-sensitive folder: %v: %s", err, out)
+				}
+			}
+			r.write(c.old, "mine\n")
+			n := r.run("two")
+			sess, err := r.m.find(n)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(r.h.vms[sess.rec.Slot].dir, c.old)); err != nil {
+				t.Fatal(err)
+			}
+			r.guest(n, c.new, "mine\n")
+			// --all takes neither of the two, the addition can be named, and then --all takes
+			// the deletion.
+			for _, req := range []Request{{All: true}, {Paths: []string{c.new}}, {All: true}} {
+				if rep := r.must(Request{Op: OpDiff, Name: n}); item(rep, c.old) == nil {
+					t.Fatalf("%s is still here and the diff shows %+v", c.old, rep.Items)
+				}
+				req.Op, req.Name = OpApply, n
+				r.must(req)
+			}
+			if left := r.must(Request{Op: OpDiff, Name: n}).Items; len(left) != 0 || r.read(c.new) != "mine\n" {
+				t.Errorf("the next diff shows %+v", left)
+			}
+			if _, err := os.Lstat(filepath.Join(r.project, c.old)); err == nil {
+				t.Errorf("%s is still here", c.old)
+			}
+		})
 	}
 }

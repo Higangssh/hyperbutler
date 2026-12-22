@@ -152,7 +152,8 @@ func isDeviceName(s string) bool {
 }
 
 // FoldKey is the key two paths collide on in a case-insensitive directory: each rune
-// upper-cased as NTFS's upcase table does for the characters allowedRune lets through.
+// upper-cased. NTFS folds fewer letters (it keeps \u0131 and i apart), so two names with one
+// key can still be two files; names that NTFS takes for one have one key.
 // The apply step still opens every path and checks the name it found, so FoldKey only
 // has to catch collisions inside one change set.
 func FoldKey(p string) string {
