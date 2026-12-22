@@ -35,6 +35,8 @@ echo "::endgroup::"
 
 branch="v$(cut -d. -f1,2 /etc/alpine-release)"
 DISTFILES_MIRROR="${HYPERBUTLER_DISTFILES_MIRROR:-https://distfiles.alpinelinux.org/distfiles/$branch}"
+# docker-engine may be pinned from edge, whose builders upload to another folder.
+edge_mirror=https://distfiles.alpinelinux.org/distfiles/edge
 export DISTFILES_MIRROR SRCDEST="$work/distfiles"
 export GOTOOLCHAIN=local
 
@@ -85,7 +87,9 @@ build_origin() { # package-name
     export SOURCE_DATE_EPOCH
 
     echo "::group::$origin: dependencies and sources"
-    (cd "$dir" && abuild -F deps && abuild -F fetch verify unpack prepare) || fail "abuild prepare failed for $origin"
+    (cd "$dir" && abuild -F deps &&
+        { abuild -F fetch verify || DISTFILES_MIRROR=$edge_mirror abuild -F fetch verify; } &&
+        abuild -F unpack prepare) || fail "abuild prepare failed for $origin"
     echo "::endgroup::"
 
     case "$origin" in

@@ -816,7 +816,7 @@ or a release. Disposition:
 |---|---|---|
 | R1 medium | This section still said libseccomp was the only new library and `init` was unchanged after iptables was added. | **Fixed.** |
 | R2 medium | NOTICE and the release checklist omitted iptables, libnftnl (GPL) and libmnl (LGPL). The generated SOURCE-OFFER and THIRD-PARTY were already right. | **Fixed.** |
-| R3 low | fetch-verify.sh accepted any Alpine branch and arch, and one key signs them all. | **Fixed:** the URL must be the verifying image's `/alpine/v3.24/{main,community}/x86_64/`, and `.PKGINFO arch` that arch or `noarch`. Tested with edge and testing URLs. |
+| R3 low | fetch-verify.sh accepted any Alpine branch and arch, and one key signs them all. | **Fixed:** the URL must be the verifying image's `/alpine/v3.24/{main,community}/x86_64/`, and `.PKGINFO arch` that arch or `noarch`. Tested with edge and testing URLs. Since 2026-12-22 `docker-engine` alone may come from edge ("Docker Engine ahead of v3.24"). |
 | R4 low | No test for a foreign-signed package or a data-segment change. | **Partly fixed:** a package re-signed with another key is refused (run by hand). A data-segment change with the pin updated was not built: its gzip CRC or the signed datahash fails, and the pin makes it moot. CI does not run these yet (Follow-up 11). |
 | R5 low | No automated test of package.ps1's and build.ps1's manifest parsing. | **Accepted.** A malformed line was checked by hand (refused, with `-Snapshot` too); Pester is not set up in this repository. |
 | R6 low | build.ps1 does not check the Go version, so "same bytes as CI" holds only by luck. | **Fixed:** it prints the version and warns when it is not the go.mod one. Pinning `toolchain` stays Follow-up 5. |

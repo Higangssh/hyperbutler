@@ -1,8 +1,8 @@
 # Pinned inputs for the guest image: <name> <sha256> <url>
 #
 # Every input is an Alpine v3.24 package (docker-engine: edge, for now), except
-# engine-nonpie (below), which is two of them rebuilt. Each package pin was set after checking the package's
-# signature chain (signature over the control segment with
+# engine-nonpie (below), which is two of them rebuilt. Each package pin was set after
+# checking the package's signature chain (signature over the control segment with
 # alpine-devel@lists.alpinelinux.org-6165ee59, then the control segment's datahash over the
 # data segment). The key matched both https://alpinelinux.org/keys/ and the aports git
 # copy. linux-virt moved from 6.18.58-r0 (the kernel of ADR 0002, whose vmlinuz-virt was

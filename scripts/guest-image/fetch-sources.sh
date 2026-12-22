@@ -47,6 +47,8 @@ cp "$manifest" "$root/MANIFEST.tsv"
 branch="v$(cut -d. -f1,2 /etc/alpine-release)"
 DISTFILES_MIRROR="${HYPERBUTLER_DISTFILES_MIRROR:-https://distfiles.alpinelinux.org/distfiles/$branch}"
 export DISTFILES_MIRROR
+# docker-engine may be pinned from edge, whose builders upload to another folder.
+edge_mirror=https://distfiles.alpinelinux.org/distfiles/edge
 echo "fetch-sources: distfiles mirror $DISTFILES_MIRROR"
 
 git init -q --bare "$git_dir"
@@ -90,7 +92,8 @@ while IFS="$(printf '\t')" read -r commit repo origin; do
     [ -f "$dest/$repo/$origin/APKBUILD" ] || fail "no APKBUILD for $repo/$origin at $commit"
     # abuild sources the APKBUILD (shell code from the pinned commit), downloads the
     # remote sources into SRCDEST and verifies their sha512sums. -F: we are root.
-    (cd "$dest/$repo/$origin" && SRCDEST="$dist" abuild -F fetch verify) ||
+    (cd "$dest/$repo/$origin" && export SRCDEST="$dist" &&
+        { abuild -F fetch verify || DISTFILES_MIRROR=$edge_mirror abuild -F fetch verify; }) ||
         fail "abuild fetch/verify failed for $repo/$origin"
 
     # License texts: top-level LICENSE/COPYING/NOTICE/COPYRIGHT files of every upstream
