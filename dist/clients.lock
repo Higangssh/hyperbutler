@@ -16,9 +16,9 @@
 # end to end and is reproducible with the same Go version.
 #
 # Bump rules: docker-cli follows the guest's Docker Engine (guest/prototype/sources.lock,
-# docker-engine 29.9.3); docker-compose and docker-buildx take the latest stable release.
+# docker-engine 29.10.2); docker-compose and docker-buildx take the latest stable release.
 # Take the h1: hash from `go mod download -json <module@version>` (its Sum) and the commit
 # and time from https://proxy.golang.org/<module>/@v/<version>.info.
-docker-cli     github.com/docker/cli@v29.9.3+incompatible h1:SBaMp7ecohadEHMDrUJg22t9I3awqsAVhnJ7GOcWpfE= 5457199aa57c45e990c59c89cab5f02b817238d7 2026-11-03T21:35:02Z
+docker-cli     github.com/docker/cli@v29.10.2+incompatible h1:7dq1q3Hf/P7cnj/mmNZrFWJr6QGeHzC98+pfZkyhpPY= 57d3ebd50e85d419aea23dcbab0d012e0863e930 2026-12-10T17:21:09Z
 docker-compose github.com/docker/compose/v5@v5.8.1        h1:b6Y695MqWVstDjC3QWbKq2N8Gd3Au8rt5+qMao00xD8= 60046ef6022f64924562cb01806aaee0353ea5a1 2026-11-27T13:08:01Z
 docker-buildx  github.com/docker/buildx@v0.39.1           h1:s4hM0MAtwEuEIVSHKkPpdo0gxP5FYzJc5/s65jVB2vc= 334b63fe2bb0f0e89a8fd067704a0d113f57ec25 2026-11-19T18:58:23Z

@@ -680,7 +680,8 @@ their sources go into the bundle like every other origin.
   1.4.4 brought the workaround for the cgroup v2 kernel bug that "Versions" above lists as
   missing. Upstream's docker-engine 29.10.1 (2026-11-24) and 29.10.2 (2026-12-10) fix
   vulnerabilities, and Alpine v3.24 has neither yet. That is past the 7 days of the revisit
-  rule above, so it has to be settled before v0.4.0.
+  rule above, so it has to be settled before v0.4.0. Settled on 2026-12-22: "Docker Engine
+  ahead of v3.24" below.
 - `build.ps1` now checks signatures too, on every build: after the SHA-256 pins it streams
   the lock, the pinned files and `fetch-verify.sh` into the digest-pinned Alpine container
   (`--network=none`), which runs the CI check (`apk verify`, `.PKGINFO` name) and returns
@@ -689,6 +690,7 @@ their sources go into the bundle like every other origin.
 - `fetch-verify.sh` accepts a package only from the verifying container's Alpine branch
   and architecture (`/alpine/v3.24/{main,community}/x86_64/`, and `.PKGINFO arch`): the
   same key signs every branch, so a signature alone would also accept an edge package.
+  Since 2026-12-22 there is one exception, below.
 - The CI build (`guest-image.yml`) builds the A2b layout now: the old
   `build-prototype.sh` still produced the A2a initramfs and had not matched
   `initramfs.spec` since the A2b change. `build-system.sh` is the Linux port of
@@ -697,6 +699,38 @@ their sources go into the bundle like every other origin.
   default and `ci.yml` sets it.
 - `dist/package.ps1` packs the A2b files and fails on a `guest-inputs.tsv` line it cannot
   parse (it used to skip it, which skipped the signature check for that line).
+
+### Docker Engine ahead of v3.24 (2026-12-22)
+
+Docker Engine 29.10.1 and 29.10.2 fix vulnerabilities that matter here, among them
+CVE-2026-135124: during `docker cp`, a process in the container could make a read-only bind
+mount writable, and a bind mount here is a folder of the user's disk. Alpine edge has
+29.10.2-r0 and v3.24 still has 29.9.3-r1.
+
+- **Chosen: pin edge's signed `docker-engine` package, and ship only our rebuild of it.**
+  dockerd and docker-proxy have been rebuilt from the package's aports commit since
+  2026-11-16 ("The engine without PIE"), in the v3.24 container with v3.24's Go and musl.
+  So the edge package gives the signed aports commit, the version, and the `docker-init`
+  symlink that is replaced by tini-static's file; none of its binaries reach the image.
+- *Rejected: wait for v3.24.* Four weeks after 29.10.1 there is no sign of a date.
+- *Rejected: option (b), Moby built from its own tag.* It drops the signed aports commit,
+  which the source bundle and `fetch-verify.sh` rest on, for the same source code.
+- *Rejected: edge for the whole engine, or as the base.* Edge's containerd and runc
+  binaries need edge's musl, and their newer versions have not been tested here.
+
+`fetch-verify.sh` takes an edge URL for `docker-engine` alone, and refuses it when the lock
+has no `engine-nonpie` rebuild of it, in strict mode or not; only `build-nonpie.sh`, which
+makes the rebuild, is let past that. `test-engine-nonpie.sh` checks both, and that an edge
+containerd and an old branch still fail. The pin goes back to v3.24 when v3.24 has 29.10.2
+or later. The bundled docker CLI moves to 29.10.2 with it (it has the junction fix for
+CVE-2026-115540 too), and linux-virt to 6.18.70-r0.
+
+Checked on 2026-12-22 on the reference machine, in containers on hyperbutler itself: all 13
+cases of `test-engine-nonpie.sh`; two rebuilds from scratch gave the same tar (SHA-256
+`6e461ef7...`); a strict `build.ps1` image booted (developer mode) with dockerd 29.10.2 on
+6.18.70 and passed `bench/compat` (62/62), `bench/compose` and `bench/compat-tools` (7
+passed, Java and .NET skipped: not installed). The suites used the installed docker CLI,
+29.9.3. The CI rebuild and a soak on this image are still to come.
 
 ### Measurements
 

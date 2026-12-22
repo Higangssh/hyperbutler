@@ -1,7 +1,7 @@
 # Pinned inputs for the guest image: <name> <sha256> <url>
 #
-# Every input is an Alpine v3.24 package, except engine-nonpie (below), which is two of
-# them rebuilt. Each package pin was set after checking the package's
+# Every input is an Alpine v3.24 package (docker-engine: edge, for now), except
+# engine-nonpie (below), which is two of them rebuilt. Each package pin was set after checking the package's
 # signature chain (signature over the control segment with
 # alpine-devel@lists.alpinelinux.org-6165ee59, then the control segment's datahash over the
 # data segment). The key matched both https://alpinelinux.org/keys/ and the aports git
@@ -15,7 +15,10 @@
 # CI guest build failed with a 404 on each). On 2026-12-20, before v0.4.0, every package that
 # Alpine had updated moved: linux-virt 6.18.68-r0, docker-engine 29.9.3-r1, containerd
 # 2.3.8-r0, runc 1.4.5-r0 (CVE-2026-151720, CVE-2026-119101, and a crash on this kernel),
-# libseccomp 2.6.2-r0 and busybox 1.37.0-r35.
+# libseccomp 2.6.2-r0 and busybox 1.37.0-r35. On 2026-12-22 docker-engine moved to edge's
+# 29.10.2-r0 for its security fixes, which v3.24 does not have: the one pin that may come
+# from edge, because the image takes only its rebuild (engine-nonpie; ADR 0005, "Docker
+# Engine ahead of v3.24"). linux-virt moved to 6.18.70-r0 with it.
 #
 # Every pinned file is also kept in this repository's `guest-inputs` pre-release, which
 # the builds fall back to when the URL no longer serves it (ADR 0005). Changing a pin
@@ -25,7 +28,7 @@
 # build runs `apk verify` on each package (scripts/guest-image/fetch-verify.sh), and so
 # does build.ps1, in the digest-pinned Alpine container it already uses for mkfs.erofs.
 # A release accepts nothing else (strict mode); ADR 0005, "Docker Engine from Alpine".
-linux-virt     56f14abc0bc3f3c04596e2728dc4a5492c99baae835c88d2c21fe83f205eae37 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-virt-6.18.68-r0.apk
+linux-virt     4796727f28dee4a241856e3d644ed2be20cce9f99480eaeed43bd9a3ecb586de https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-virt-6.18.70-r0.apk
 ca-certificates-bundle bb008f6d214b6af7576324659856fb63dc8dcb4373f8345ff706388696f1254d https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ca-certificates-bundle-20261020-r0.apk
 busybox-static c20eb385b7b283b15141ffbe78c9bbe8684a6fda9c4a28f0c0a9052e1c46d8da https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-static-1.37.0-r35.apk
 # Docker Engine (Moby) and what it runs, from community (main for libseccomp). These are
@@ -34,14 +37,14 @@ busybox-static c20eb385b7b283b15141ffbe78c9bbe8684a6fda9c4a28f0c0a9052e1c46d8da 
 # tini-static's /sbin/tini-static, which system.spec installs as the file itself. The
 # packages' other dependencies come from the entries here (iptables, the CA bundle,
 # BusyBox for /bin/sh); system.spec installs only the files the guest runs.
-docker-engine  419852709705a0ec10d71bfd6a041be05d5de7ea128dcab161b5616e5d6fa7ce https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/docker-engine-29.9.3-r1.apk
+docker-engine  66c1fac90d0caf7a1652204a80aeedd3338de9ffd03b6e657850f1ca7d74244e https://dl-cdn.alpinelinux.org/alpine/edge/community/x86_64/docker-engine-29.10.2-r0.apk
 containerd     a7253ee3437614d3ca1950706aa4dc900ccba9eefb4a7f3c0439dc513fe1de6e https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/containerd-2.3.8-r0.apk
 # dockerd, docker-proxy, containerd and the shim of the two packages above, rebuilt
 # without PIE from the same aports commits and distfiles (ADR 0005, "The engine without
 # PIE"); the image takes these four files from here. Bumping docker-engine or containerd
 # means running .github/workflows/nonpie-engine.yml, uploading the tar it makes to
 # guest-inputs and pinning the line it prints; fetch-verify.sh refuses a stale one.
-engine-nonpie  3cc5a1a69ae60f91e75cc39686f2711aebaf4bff0518a29f620e37ef04c64a55 https://github.com/Higangssh/hyperbutler/releases/download/guest-inputs/engine-nonpie-docker-29.9.3-r1-containerd-2.3.8-r0-3cc5a1a69ae6.tar
+engine-nonpie  6e461ef73d16f7d687ca5cc44560247be8284f4f59a89a3702ce61e301c000e1 https://github.com/Higangssh/hyperbutler/releases/download/guest-inputs/engine-nonpie-docker-29.10.2-r0-containerd-2.3.8-r0-6e461ef73d16.tar
 runc           1070443afe085bb095c48e73233fe5b2e0728827cfd6825f7cfbd51494b85bae https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/runc-1.4.5-r0.apk
 libseccomp     b88b940963e93a47efbb5c2fde0f9f00892f9e00707e68143738784b9f027476 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libseccomp-2.6.2-r0.apk
 tini-static    5b1a0c8623715edc5f32c1cf69256d9de9752f25e3da7a268e14ec81b6db24e9 https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/tini-static-0.19.0-r3.apk

@@ -82,4 +82,23 @@ run_case "another host" fail "$(fresh)" last https://example.com/guest-inputs
 run_case "another release" fail "$(fresh)" last https://github.com/Higangssh/hyperbutler/releases/download/v0.2.0
 run_case "other versions in the name" fail "$(fresh)" last "" engine-nonpie-docker-0.0.1-r0-containerd-0.0.1-r0-000000000000.tar
 run_case "a hash suffix that is not the pin's" fail "$(fresh)" last "" "$(printf '%s' "${good##*/}" | sed -E 's/-[0-9a-f]{12}\.tar$//')-000000000000.tar"
+
+# lock_case NAME WANT LOCK: a lock without the tar.
+lock_case() {
+    if HYPERBUTLER_STRICT=1 sh "$src/scripts/guest-image/fetch-verify.sh" "$3" "$work/cache" "$work/case.tsv" >"$work/case.log" 2>&1; then
+        got=pass
+    else
+        got=fail
+    fi
+    [ "$got" = "$2" ] || { cat "$work/case.log" >&2; fail "case '$1': fetch-verify.sh did $got, want $2"; }
+    echo "ok     case '$1': $got ($(tail -n 1 "$work/case.log"))"
+}
+# docker-engine may come from Alpine edge, but only with its rebuild, and nothing else may.
+sed -E '/^docker-engine/s#/alpine/[^/]+/#/alpine/edge/#' "$work/packages.lock" >"$work/edge.lock"
+lock_case "an edge docker-engine without its rebuild" fail "$work/edge.lock"
+sed -E '/^containerd/s#/alpine/[^/]+/#/alpine/edge/#' "$work/packages.lock" >"$work/edge.lock"
+lock_case "an edge containerd" fail "$work/edge.lock"
+grep -q 'not an Alpine' "$work/case.log" || fail "an edge containerd failed for another reason"
+sed -E '/^docker-engine/s#/alpine/[^/]+/#/alpine/v3.1/#' "$work/packages.lock" >"$work/edge.lock"
+lock_case "a docker-engine from an old branch" fail "$work/edge.lock"
 echo "all engine-nonpie cases passed"

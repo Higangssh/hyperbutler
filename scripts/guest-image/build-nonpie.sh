@@ -30,7 +30,7 @@ echo "::group::fetch and verify the pinned packages"
 # Without the engine-nonpie entry: that is what this rebuilds, and after a bump it pins
 # the binaries of the previous packages.
 grep -v -E '^[[:space:]]*engine-nonpie[[:space:]]' "$lock" >"$work/sources.lock"
-sh "$src/scripts/guest-image/fetch-verify.sh" "$work/sources.lock" "$work/cache" "$work/inputs.tsv"
+HYPERBUTLER_REBUILD=1 sh "$src/scripts/guest-image/fetch-verify.sh" "$work/sources.lock" "$work/cache" "$work/inputs.tsv"
 echo "::endgroup::"
 
 branch="v$(cut -d. -f1,2 /etc/alpine-release)"

@@ -30,7 +30,13 @@ strict=${HYPERBUTLER_STRICT:-0}
 # Every package must come from the Alpine release and architecture of the container that
 # verifies it (the digest-pinned image, whose keys are the trust root): the same keys
 # sign every branch, so the signature alone would also accept an edge or old-branch
-# package.
+# package. The one exception is edge_name: it may also come from edge, for a security fix
+# this release does not have yet, because none of its binaries reach the image: they are
+# rebuilt in this release's container as engine-nonpie. An edge pin without that rebuild
+# fails below, except for build-nonpie.sh, which makes it and sets HYPERBUTLER_REBUILD=1
+# (ADR 0005, "Docker Engine ahead of v3.24").
+edge_name=docker-engine
+from_edge=0
 branch=v$(cut -d. -f1,2 /etc/alpine-release)
 arch=$(apk --print-arch)
 
@@ -108,8 +114,12 @@ while read -r name sha url extra; do
             [ "$file" = "$pkgname-$pkgver.apk" ] || fail "$name: file $file but .PKGINFO says $pkgname-$pkgver"
             printf '%s' "$commit" | grep -q -E '^[0-9a-f]{40}$' || fail "$name: no aports commit in .PKGINFO"
             # Alpine mirror layout: .../alpine/<branch>/<repo>/<arch>/<file>, and only this
-            # container's branch and arch.
+            # container's branch (or edge for edge_name) and arch.
             repo=$(printf '%s' "$url" | sed -En "s#^https://[^/]+/alpine/$branch/(main|community)/$arch/[^/]+\$#\\1#p")
+            if [ -z "$repo" ] && [ "$name" = "$edge_name" ] && [ "$pkgname" = "$edge_name" ]; then
+                repo=$(printf '%s' "$url" | sed -En "s#^https://[^/]+/alpine/edge/(community)/$arch/[^/]+\$#\\1#p")
+                [ -z "$repo" ] || from_edge=1
+            fi
             [ -n "$repo" ] || fail "$name: not an Alpine $branch main/community $arch URL: $url"
             case "$(field arch)" in "$arch" | noarch) ;; *) fail "$name: .PKGINFO arch is '$(field arch)', not $arch or noarch" ;; esac
             echo "ok     $name $pkgname-$pkgver (signature, sha256; origin $origin@$commit)"
@@ -167,4 +177,8 @@ while read -r name sha url extra; do
 done <"$cache/lock.entries"
 
 [ "$n" -gt 0 ] || fail "no entries in $lock"
+if [ "$from_edge" = 1 ] && [ "${HYPERBUTLER_REBUILD:-0}" != 1 ]; then
+    awk -F '\t' '$1 == "engine-nonpie" && $4 == "rebuild" { found = 1 } END { exit !found }' "$manifest" ||
+        fail "$edge_name is pinned from Alpine edge without an engine-nonpie rebuild (ADR 0005)"
+fi
 echo "verified $n input(s); $unsigned without a signature"
