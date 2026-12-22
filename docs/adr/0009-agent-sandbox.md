@@ -606,7 +606,8 @@ The first draft was reviewed on 2026-11-05. Each finding and its answer:
 ## Consequences
 
 - hyperbutler gains a reason to install it that Docker Desktop and `wslc` do not offer for
-  free: a local, open-source VM sandbox for agents on Windows, without WSL.
+  free: a local, open-source VM sandbox for agents on Windows, without WSL. (Out of date
+  since: Docker's local sandboxes are free too, with a Docker account. See ADR 0014.)
 - The broker grows from one VM per user to several, which widens the code an attacker
   reaches as SYSTEM. That is the main cost, and the reason for the review gate above.
 - The engine gains a TLS ClientHello parser, a guest file protocol and a hostile-path
