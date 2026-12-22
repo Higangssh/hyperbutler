@@ -121,6 +121,7 @@ What ends a task, as `task ls` shows it:
 | State | What happened | Your next step |
 |---|---|---|
 | `exited 0` | the program ended by itself with this code. The session stays up | `diff` |
+| `exited, code unknown` | nothing of it runs, and its code was lost. The reason says if the command may never have run | `task logs`, `diff` |
 | `stopped` | `task stop`. The session stays up | `diff` |
 | `time-limit` | the limit passed and the VM is gone | `start`, then `diff` |
 | `interrupted (session-stopped)` | `sandbox stop` | `start`, then `diff` |
@@ -189,7 +190,8 @@ count, and neither does `--stat`. `--all` takes only what `diff` showed whole: n
 file, or a change too long to show, with `--path`.
 
 A plain `apply` writes the last `diff` that was printed to a console, so a script that runs
-`diff` while you read does not change what you apply. A `diff` that went to a pager or a file is
+`diff` while you read does not change what you apply. If two consoles run `diff` at once, the one
+that read the session first may be told to run it again. A `diff` that went to a pager or a file is
 applied by its ID, which every `diff` prints to standard error (`review 3f9a...`):
 
 ```powershell

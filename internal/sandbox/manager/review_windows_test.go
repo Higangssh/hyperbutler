@@ -43,6 +43,15 @@ func (r *rig) diff(name string, stat, console bool) string {
 	return rep.Review
 }
 
+func (r *rig) guestFile(name, file string) string {
+	r.t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.vm(name).dir, file))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return string(b)
+}
+
 // outcome is what an apply said about path.
 func outcome(t *testing.T, rep Reply, path string) Outcome {
 	t.Helper()
@@ -242,6 +251,44 @@ func TestApplyWhileAnotherDiffPrints(t *testing.T) {
 	out := r.must(Request{Op: OpApply, Name: n, Paths: []string{"a.txt"}})
 	if outcome(t, out, "a.txt").Error == "" || r.read("a.txt") != "one\ntwo\n" {
 		t.Fatalf("%+v", out.Outcomes)
+	}
+}
+
+// TestReadFirstPrintedLast: of two consoles, the one whose diff was read first can be the last
+// to print it. It does not take the place of what the other one showed.
+func TestReadFirstPrintedLast(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		r := newRig(t)
+		n := r.run("work")
+		s, err := r.m.find(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func() func(bool) error {
+			_, keep, err := r.m.diff(context.Background(), s, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return keep
+		}
+		r.guest(n, "a.txt", "first\n")
+		first := read()
+		if !same {
+			r.guest(n, "a.txt", "second\n")
+		}
+		second := read()
+		if err := second(true); err != nil {
+			t.Fatal(err)
+		}
+		// The same changes are the same review, whoever printed them last.
+		if err := first(true); same != (err == nil) || err != nil && !strings.Contains(err.Error(), "sandbox diff work") {
+			t.Fatalf("the same changes %v: %v", same, err)
+		}
+		want := r.guestFile(n, "a.txt")
+		r.must(Request{Op: OpApply, Name: n, All: true})
+		if got := r.read("a.txt"); got != want {
+			t.Fatalf("wrote %q", got)
+		}
 	}
 }
 

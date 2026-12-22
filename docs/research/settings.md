@@ -494,10 +494,11 @@ removing or renaming one means a new version.
   limit), `outputBytes` (all output), `outputDropped` (what is not kept) and `outputGap` (some
   may be missing or repeated), and when known `ended`, `exitCode`, `reason` and `detail`.
   States: `running`, `exited` (the only one with `exitCode`: 128+n after signal n, -1 if nobody
-  knows it), `stopped`, `time-limit`, `interrupted` (the only one with `reason`:
-  `session-stopped`, `vm-ended`, `manager-ended`, `windows-session-ended`, `terminal-lost` or
-  `unreachable`) and `not-started` (`detail` says why). The exit code and the output are what the
-  session says: `exitCode` 0 is no reason to apply anything.
+  knows it, with a `detail` if the command may never have run), `stopped`, `time-limit`,
+  `interrupted` (the only one with `reason`: `session-stopped`, `vm-ended`, `manager-ended`,
+  `windows-session-ended`, `terminal-lost` or `unreachable`) and `not-started` (`detail` says why).
+  The exit code and the output are what the session says: `exitCode` 0 is no reason to apply
+  anything.
 - `sandbox run --detach` (added 2026-12-22): `schema`, `session` (`name`, `dir`, `running`,
   `kept`, `mode`, `memoryMB`, `created`), `files` and `bytes` (what was copied), `skipped` (what
   was left out: `path`, `reason`) and `task`, as above. When the command exits with 4, because the

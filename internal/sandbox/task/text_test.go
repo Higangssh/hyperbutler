@@ -2,6 +2,7 @@ package task
 
 import (
 	"bytes"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -209,8 +210,8 @@ func TestClock(t *testing.T) {
 		{0, 8500 * time.Millisecond},
 	} {
 		now = now.Add(tc.step)
-		if got := c.Tick(); got != tc.want {
-			t.Fatalf("tick %d: %v, want %v", i, got, tc.want)
+		if got, slept := c.Tick(); got != tc.want || slept != (tc.step == 8*time.Hour) {
+			t.Fatalf("tick %d: %v, want %v; slept: %v", i, got, tc.want, slept)
 		}
 	}
 }
@@ -221,10 +222,36 @@ func TestClockShortWakes(t *testing.T) {
 	c := NewClock(func() time.Time { return now })
 	for range 960 { // eight hours
 		now = now.Add(30 * time.Second)
-		c.Tick()
+		if _, slept := c.Tick(); !slept {
+			t.Fatal("not a sleep")
+		}
 	}
-	if got := c.Tick(); got > 16*time.Minute {
+	if got, _ := c.Tick(); got > 16*time.Minute {
 		t.Fatalf("a night used up %v", got)
+	}
+}
+
+// TestImageHasTheCommands: the image build checks for every command that the two scripts run.
+// Without one, each task would end at once, as if its own command had failed.
+func TestImageHasTheCommands(t *testing.T) {
+	b, err := os.ReadFile("../../../guest/sandbox/build-rootfs.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checked []string
+	for line := range strings.Lines(string(b)) {
+		if list, ok := strings.CutPrefix(line, "for c in "); ok {
+			list, _, _ = strings.Cut(list, ";")
+			checked = append(checked, strings.Fields(list)...)
+		}
+	}
+	for _, c := range []string{"stty", "setsid", "grep", "sleep"} {
+		if !strings.Contains(wrapper+stopScript, c+" ") {
+			t.Errorf("no script runs %s", c)
+		}
+		if !slices.Contains(checked, c) {
+			t.Errorf("the build does not check for %s", c)
+		}
 	}
 }
 

@@ -122,11 +122,12 @@ type Client struct {
 // Connect returns a connection to the manager for one request. It calls start if no manager
 // runs. One that is older than this program, or that is bound to a job object while a manager
 // that this program starts would not be (free), is replaced if it is idle. If it is not, the
-// connection is to that one.
+// connection is to that one. A manager that this call started is never replaced: the next one
+// would be bound like it.
 func Connect(ctx context.Context, pipe string, free bool, start func() error) (*Client, error) {
 	started, replaced := false, false
 	for {
-		c, err := connect(ctx, pipe, free && !replaced)
+		c, err := connect(ctx, pipe, free && !started && !replaced)
 		switch {
 		case err == nil:
 			return c, nil

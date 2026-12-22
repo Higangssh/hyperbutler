@@ -137,6 +137,9 @@ a commit of its own:
   by ID. The manager keeps the newest of each kind. Somebody who reads through a pager applies by
   ID. The refusal of a plain `apply` does not name that ID: the newest piped `diff` may not be the
   one this person read.
+- With two consoles, the `diff` that was read first can be the last to finish printing. It then
+  fails and asks for a new `diff`, unless both showed the same. If it took the other's place, the
+  person who read the newer one would apply what they have not seen.
 - An `apply` leaves both reviews and their IDs as they are, so a review can be applied in parts. A
   change whose file an `apply` has written since is never written again: the same version counts
   as done, and another version is refused until a new `diff`, even if the project's file is back
@@ -222,7 +225,7 @@ returns 4, the document is still printed.
 | `state` | Meaning |
 |---|---|
 | `running` | |
-| `exited` | the program ended by itself; the only state with `exitCode` (128+n after signal n; -1 if nobody knows it, because the wrapper below was killed or its answer was lost) |
+| `exited` | the program ended by itself; the only state with `exitCode` (128+n after signal n; -1 if nobody knows it, because the wrapper below was killed or its answer was lost; `detail` says so if the command may never have run) |
 | `stopped` | `task stop` |
 | `time-limit` | the limit passed and the VM is gone |
 | `interrupted` | something under it ended; `reason` is `session-stopped`, `vm-ended`, `manager-ended`, `windows-session-ended`, `terminal-lost` or `unreachable` |
@@ -238,7 +241,8 @@ returns 4, the document is still printed.
   `-u USER:PASSWORD` and the value of `--key` if it looks like a key.
 - `ended` is absent while the task runs, and when nobody saw the end. `outputBytes` counts all
   output, `outputDropped` what is no longer kept or could not be written. `outputGap` says that
-  output may be missing or repeated where the manager had to connect again.
+  output may be missing or repeated where the manager had to connect again, or at the start, if the
+  program printed 64 KiB before the guest showed its terminal.
 - `exitCode` is what the session says. The docs tell scripts never to apply because it is 0.
 
 #### In the guest, with today's protocol
@@ -281,7 +285,8 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
 - **Limit without a broker.** Only the broker can end a VM. While it does not answer, the manager
   asks again every second and keeps the VM's handle; today it lets go of it after one failed
   try. Until the VM is gone the task stays `running`, and `detail` says that the limit passed and
-  the network is cut. `sandbox stop` asks for 90 s, then fails and keeps the handle too. Closing
+  the network is cut. `sandbox stop` asks for 90 s, then fails and keeps the handle too. The task
+  then goes on as if nobody had asked, and ends of whatever ends it later. Closing
   the shared connection instead was rejected. It would end every session of the user, and end none
   sooner: the broker frees a closed connection's VMs under the same per-user lock that the stuck
   call holds.
@@ -309,8 +314,16 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
   stays, with the user's other terminals. The manager runs the stop script. If it found nothing,
   the task is `exited` with code -1. If it ended something, the task is `interrupted`, with
   `terminal-lost`. If the script cannot run or something survives it, the next rule applies.
-- If the guest does not answer for two awake minutes (`unreachable`), the manager ends the VM as
-  for the limit.
+  - The connection can break before the session said anything, and the script then finds nothing.
+    The request may not have arrived, or a short command has run and its answer was lost. This is
+    `exited` with -1 and a `detail`, and `run` and `start` return 1. It is not `not-started`: that
+    invites a second run, which costs money.
+- If the guest does not answer for two awake minutes in a row (`unreachable`), the manager ends the
+  VM as for the limit. A sleep starts the two minutes again, or the short wakes of one night in
+  Modern Standby would add up to them.
+- A guest that hangs can leave the connection open. While a task prints nothing, the manager
+  therefore asks once a minute for a terminal that does not exist. A refusal is an answer; none
+  within 10 s starts the two minutes.
 - A full host disk does not stop the task. What could not be written counts as dropped.
 - When the task has ended, the manager waits until the queue is on disk. If its own time is up
   first, at a sign-out for example, it goes on for up to 2 s, as long as no write fails. Only what
@@ -399,7 +412,8 @@ In the private `sandbox` folder, next to the session's record:
   that Explorer starts is in a job, and if it leaves that, it is still in the Windows session's
   own (seen on Windows 11 Home, 2026-12-22). Bound means that the innermost job does not let its
   programs leave, or ends them when its last handle closes. If the manager is bound, and it is
-  idle, a CLI whose own job would let a new manager leave replaces it. Otherwise `run --detach`
+  idle, a CLI whose own job would let a new manager leave replaces it, but not one that it has just
+  started: the next would be bound too. Otherwise `run --detach`
   and `task start` refuse and say to run any `hyperbutler sandbox` command from an ordinary
   terminal first. `--accept-job-bound` starts the task anyway, for a CI job that waits for it. A
   warning would not do: the program that started the manager may be one whose messages nobody

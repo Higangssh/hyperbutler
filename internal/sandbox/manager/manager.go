@@ -172,12 +172,14 @@ type sess struct {
 	// The newest review that was printed to a console, which a plain apply writes, and the
 	// newest of the others, which only its ID applies. Nothing else is ever written.
 	console, other *printedReview
+	reads          uint64 // diffs so far
 }
 
 // printedReview is what one diff read and its client printed. It does not change: an apply
 // moves sess.sent on, and a change whose base is no longer that is not written.
 type printedReview struct {
 	id    string
+	read  uint64 // the session's how many-th diff read it
 	items []session.Item
 	// shown names the ones the diff showed whole, which is what --all may take.
 	shown map[string]bool
@@ -392,7 +394,7 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 		m.End(task.ManagerEnded)
 		return Reply{}, nil
 	case OpRun:
-		return m.run(ctx, req, progress)
+		return m.run(ctx, req, progress, nil)
 	case OpTaskRun:
 		return m.taskRun(ctx, req, progress)
 	case OpList:
@@ -543,7 +545,9 @@ func (m *Manager) forget(s *sess) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) run(ctx context.Context, req *Request, progress func(string)) (_ Reply, err error) {
+// run makes a session and copies the project into it. then, if set, is the last step, under
+// the session's lock; if it fails, the session goes again.
+func (m *Manager) run(ctx context.Context, req *Request, progress func(string), then func(*sess) error) (_ Reply, err error) {
 	if !filepath.IsAbs(req.Dir) {
 		return Reply{}, fmt.Errorf("the project %q is not an absolute path", req.Dir)
 	}
@@ -632,9 +636,8 @@ func (m *Manager) run(ctx context.Context, req *Request, progress func(string)) 
 	if err := m.store.save(s.rec); err != nil {
 		return Reply{}, err
 	}
-	if req.Op == OpTaskRun {
-		progress("starting the command")
-		if _, err := m.startTask(s, req); err != nil {
+	if then != nil {
+		if err := then(s); err != nil {
 			return Reply{}, err
 		}
 	}
@@ -949,6 +952,7 @@ func (m *Manager) stop(ctx context.Context, s *sess, discard, remove bool, progr
 		err := m.shutDown(ectx, s.rec.Name, s.vm)
 		cancel()
 		if err != nil {
+			s.tasks.stayed(task.SessionStopped)
 			return Reply{}, fmt.Errorf("the VM of %s may still run: %w; run this again", s.rec.Name, err)
 		}
 		m.endVM(s)
@@ -1080,6 +1084,8 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 		return Reply{}, nil, err
 	}
 	vm := s.vm
+	s.reads++
+	read := s.reads
 	root, err := os.OpenRoot(s.rec.Dir)
 	if err != nil {
 		return Reply{}, nil, err
@@ -1127,16 +1133,20 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 		if s.vm != vm {
 			return fmt.Errorf("%s stopped before its changes were printed; run diff again", s.rec.Name)
 		}
-		p := &printedReview{id: r.Review, items: items, shown: shown}
+		p := &printedReview{id: r.Review, read: read, items: items, shown: shown}
 		for _, old := range []*printedReview{s.console, s.other} {
 			if old != nil && old.id == p.id {
-				p = old // the same bytes: one copy of them is enough
+				p.items, p.shown = old.items, old.shown // the same bytes: one copy is enough
 			}
 		}
-		if console {
-			s.console = p
-		} else {
+		switch now := s.console; {
+		case !console:
 			s.other = p
+		case now == nil || now.read < read:
+			s.console = p
+		case now.id != p.id:
+			// Whoever read the newer one would apply this, which they have not seen.
+			return fmt.Errorf("a diff of %s that was read after this one is already on a console, and a plain apply writes that one; run `hyperbutler sandbox diff %s` again", s.rec.Name, s.rec.Name)
 		}
 		return nil
 	}, nil

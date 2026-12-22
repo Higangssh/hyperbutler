@@ -29,7 +29,9 @@ const (
 	maxRetry = 30 * time.Second
 	// silentLimit is how long the guest may not answer, in awake time.
 	silentLimit = 2 * time.Minute
-	saveEvery   = time.Minute
+	// probeEvery is how long a task may print nothing until the guest is asked for an answer.
+	probeEvery = time.Minute
+	saveEvery  = time.Minute
 	// maxTaskWait bounds one OpTaskGet or OpTaskOutput: the manager does not notice a client
 	// that left, and does not end while it serves one.
 	maxTaskWait = 25 * time.Second
@@ -97,6 +99,20 @@ func (l *taskList) ending(why task.Reason) {
 	}
 }
 
+// stayed takes back what ending said: the VM runs on. A program that ended meanwhile, or ends
+// later, then ended by itself.
+func (l *taskList) stayed(why task.Reason) {
+	if t := l.running(); t != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.why = slices.DeleteFunc(t.why, func(c cause) bool { return c.reason == why })
+		if len(t.why) == 0 && t.again != nil {
+			close(t.again)
+			t.again = nil
+		}
+	}
+}
+
 // settle waits until the tasks write nothing more. Their VM is gone. A disk that takes nothing
 // is not waited for.
 func (l *taskList) settle() {
@@ -128,18 +144,38 @@ type taskRun struct {
 	mu  sync.Mutex
 	rec task.Record // session, number, command and names do not change
 	out *task.Output
-	// why is how the task ends once its VM is gone, when that is known before.
-	why struct {
-		state  task.State
-		reason task.Reason
-	}
+	// why is what ends the task's VM, if something does. The task ends of the first once the VM
+	// is gone. again, if set, is closed when nothing ends it any more.
+	why     []cause
+	again   chan struct{}
 	killing bool // the VM is being ended because of this task
-	// silent says that the guest has not answered since the task had run for silentAt.
-	silent   bool
-	silentAt time.Duration
-	ran      time.Duration
-	stop     *stopCall
+	// silent is since when the task's connection is broken, and hung since when the guest does
+	// not answer probe. heard says that the task has printed something since probe last looked.
+	silent, hung silence
+	heard        bool
+	ran          time.Duration
+	stop         *stopCall
 }
+
+// cause is something that ends a task with its VM.
+type cause struct {
+	state  task.State
+	reason task.Reason
+}
+
+// silence is on while a guest does not answer, from when the task had run for since.
+type silence struct {
+	on    bool
+	since time.Duration
+}
+
+func (s *silence) begin(ran time.Duration) {
+	if !s.on {
+		s.on, s.since = true, ran
+	}
+}
+
+func (s *silence) tooLong(ran time.Duration) bool { return s.on && ran-s.since >= silentLimit }
 
 // stopCall is one run of the stop script. code and err are set once done is closed.
 type stopCall struct {
@@ -171,13 +207,8 @@ func (t *taskRun) record() *task.Record {
 	return &r
 }
 
-// because sets how the task ends when its VM is gone. The first cause stays. The caller holds
-// t.mu.
-func (t *taskRun) because(s task.State, r task.Reason) {
-	if t.why.state == "" {
-		t.why.state, t.why.reason = s, r
-	}
-}
+// because adds a cause for the end of the task's VM. The caller holds t.mu.
+func (t *taskRun) because(s task.State, r task.Reason) { t.why = append(t.why, cause{s, r}) }
 
 // end records the task's end. The caller holds t.mu, and only follow gets here.
 func (t *taskRun) end(s task.State, r task.Reason, code *int32, detail string) {
@@ -248,6 +279,7 @@ func (m *Manager) startTask(s *sess, req *Request) (*taskRun, error) {
 	s.tasks.add(t)
 	t.wg.Go(func() { t.follow(start) })
 	t.wg.Go(t.watch)
+	t.wg.Go(t.probe)
 	t.wg.Go(t.keep)
 	if req.LimitSeconds > 0 && !req.AllowSleep {
 		t.wg.Go(t.keepAwake)
@@ -294,15 +326,12 @@ func (m *Manager) taskRun(ctx context.Context, req *Request, progress func(strin
 		return Reply{}, err
 	}
 	req.Kept = true
-	r, err := m.run(ctx, req, progress)
-	if err != nil {
-		return Reply{}, err
-	}
-	s, err := m.find(r.Session.Name)
-	if err != nil {
-		return Reply{}, err
-	}
-	t, err := s.task(0)
+	var t *taskRun
+	r, err := m.run(ctx, req, progress, func(s *sess) (err error) {
+		progress("starting the command")
+		t, err = m.startTask(s, req)
+		return err
+	})
 	if err != nil {
 		return Reply{}, err
 	}
@@ -511,9 +540,7 @@ func (t *taskRun) follow(start ctl.TermRequest) {
 			return
 		}
 		t.mu.Lock()
-		if !t.silent {
-			t.silent, t.silentAt = true, t.ran
-		}
+		t.silent.begin(t.ran)
 		t.mu.Unlock()
 		if refused(err) && t.lost() {
 			return
@@ -531,7 +558,8 @@ func (t *taskRun) follow(start ctl.TermRequest) {
 }
 
 // print records what the terminal printed. The first piece on a connection repeats what the
-// terminal printed before.
+// terminal printed before. That holds for the start's connection too: the guest shows what it
+// kept until then, and a full frame does not say whether that was all.
 func (t *taskRun) print(seen *task.Replay, p []byte, first bool) {
 	gap := false
 	if first {
@@ -541,7 +569,7 @@ func (t *taskRun) print(seen *task.Replay, p []byte, first bool) {
 	}
 	seen.Add(p)
 	t.mu.Lock()
-	t.silent = false
+	t.silent, t.hung, t.heard = silence{}, silence{}, true
 	t.rec.OutputGap = t.rec.OutputGap || gap
 	if len(p) > 0 && !isClosed(t.took) {
 		close(t.took)
@@ -554,17 +582,24 @@ func (t *taskRun) print(seen *task.Replay, p []byte, first bool) {
 }
 
 // exited ends the task with its program. A program that ends because its VM is being ended
-// is not reported before that VM is gone.
+// is not reported before that VM is gone, or stays.
 func (t *taskRun) exited(code int32) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	for len(t.why) > 0 && t.vm.over.Err() == nil {
+		again := make(chan struct{})
+		t.again = again
+		t.mu.Unlock()
+		select {
+		case <-t.vm.over.Done():
+		case <-again:
+		}
+		t.mu.Lock()
+	}
 	c := t.stop
 	switch {
-	case t.why.state != "":
-		t.mu.Unlock()
-		<-t.vm.over.Done()
-		t.mu.Lock()
-		t.end(t.why.state, t.why.reason, nil, "")
+	case len(t.why) > 0:
+		t.end(t.why[0].state, t.why[0].reason, nil, "")
 	case c != nil && c.asked && (!isClosed(c.done) || c.err == nil && c.code != task.StopNone):
 		t.end(task.Stopped, "", nil, "")
 	default:
@@ -577,7 +612,7 @@ func (t *taskRun) gone() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.because(task.Interrupted, task.VMEnded)
-	t.end(t.why.state, t.why.reason, nil, "")
+	t.end(t.why[0].state, t.why[0].reason, nil, "")
 }
 
 // lost decides about a task whose terminal the guest does not know any more: sbxd was killed,
@@ -590,13 +625,18 @@ func (t *taskRun) lost() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch {
-	case t.why.state != "" || c.err != nil || c.code != task.StopNone && c.code != task.StopEnded:
+	case len(t.why) > 0 || c.err != nil || c.code != task.StopNone && c.code != task.StopEnded:
 		return false
 	case c.asked:
 		t.end(task.Stopped, "", nil, "")
 	case c.code == task.StopNone:
-		unknown := int32(-1)
-		t.end(task.Exited, "", &unknown, "")
+		unknown, detail := int32(-1), ""
+		if !isClosed(t.took) {
+			// Not not-started, which invites a second run: a short command can have ended, and
+			// all that the session said about it can have been lost.
+			detail = "the connection broke before the session said whether it took the command, which may never have run; nothing of it runs now"
+		}
+		t.end(task.Exited, "", &unknown, detail)
 	default:
 		t.end(task.Interrupted, task.TerminalLost, nil, "")
 	}
@@ -668,15 +708,50 @@ func (t *taskRun) watch() {
 		case <-tick.C:
 		}
 		t.mu.Lock()
-		t.ran = clock.Tick()
+		var slept bool
+		if t.ran, slept = clock.Tick(); slept {
+			// The two minutes are in a row: a guest may need a while after a sleep, and a night
+			// can be a thousand short wakes.
+			t.silent.since, t.hung.since = t.ran, t.ran
+		}
 		t.rec.RanSeconds = int64(t.ran / time.Second)
 		limit := time.Duration(t.rec.LimitSeconds) * time.Second
 		switch {
 		case t.hasEnded() || t.killing:
 		case limit > 0 && t.ran >= limit:
 			t.kill(task.TimeLimit, "", "the time limit passed and the session's network is cut; its VM is being ended")
-		case t.silent && t.ran-t.silentAt >= silentLimit:
+		case t.silent.tooLong(t.ran) || t.hung.tooLong(t.ran):
 			t.kill(task.Interrupted, task.Unreachable, "the session does not answer and its network is cut; its VM is being ended")
+		}
+		t.mu.Unlock()
+	}
+}
+
+// probe asks a guest whose task prints nothing for a terminal that does not exist. A guest that
+// hangs can leave the task's connection open, so only a missing answer tells it from a program
+// that is quiet.
+func (t *taskRun) probe() {
+	for wait := probeEvery; ; {
+		select {
+		case <-t.ended:
+			return
+		case <-time.After(wait):
+		}
+		t.mu.Lock()
+		heard := t.heard
+		t.heard = false
+		t.mu.Unlock()
+		if wait = probeEvery; heard {
+			continue
+		}
+		_, err := t.vm.terminal(ctl.TermRequest{Attach: "probe"}, attachWait, func() {}, func([]byte, bool) {})
+		t.mu.Lock()
+		switch {
+		case refused(err):
+			t.hung = silence{}
+		case !t.heard:
+			t.hung.begin(t.ran)
+			wait = attachWait
 		}
 		t.mu.Unlock()
 	}

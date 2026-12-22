@@ -47,8 +47,9 @@ type fakeVM struct {
 	cut   time.Time
 	asked int
 	// deaf makes the guest ignore a shutdown request, though it says yes, and down makes it
-	// answer nothing at all.
-	deaf, down, released bool
+	// answer nothing at all. hung makes sbxd take connections and say nothing, on those it has
+	// too: its tests print nothing meanwhile.
+	deaf, down, hung, released bool
 }
 
 func (v *fakeVM) Dialer(port uint32, wait time.Duration) transport.Dialer {
@@ -110,6 +111,13 @@ func (v *fakeVM) serve(port uint32, c net.Conn) {
 		_ = workspace.Serve(c, root, b)
 	case ctl.Port:
 		t, data, _ := ctl.ReadFrame(c)
+		v.mu.Lock()
+		hung := v.hung
+		v.mu.Unlock()
+		if hung {
+			_, _ = io.Copy(io.Discard, c)
+			return
+		}
 		if t == ctl.TypeShutdown {
 			_ = ctl.WriteFrame(c, ctl.TypeExit, ctl.Exit(0))
 			v.mu.Lock()
@@ -193,6 +201,8 @@ type fakeHost struct {
 	// program is what a task runs, and stopper what the stop script does, if not the default.
 	program func(*fakeProcess) int32
 	stopper func(*fakeVM) int32
+	// refuse is a terminal that no guest starts.
+	refuse string
 }
 
 func (h *fakeHost) Disabled() error {

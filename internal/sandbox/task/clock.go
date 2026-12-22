@@ -22,14 +22,14 @@ type Clock struct {
 // NewClock starts a clock at 0. now is time.Now but in a test.
 func NewClock(now func() time.Time) *Clock { return &Clock{now: now, last: now()} }
 
-// Tick adds the time since the last tick and returns the sum.
-func (c *Clock) Tick() time.Duration {
+// Tick adds the time since the last tick. It returns the sum, and whether the PC slept.
+func (c *Clock) Tick() (ran time.Duration, slept bool) {
 	t := c.now()
 	d := max(t.Sub(c.last), 0)
-	if d > maxTick {
+	if slept = d > maxTick; slept {
 		d = sleepTick
 	}
 	c.ran += d
 	c.last = t
-	return c.ran
+	return c.ran, slept
 }

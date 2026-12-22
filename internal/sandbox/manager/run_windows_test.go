@@ -437,6 +437,16 @@ func TestReplaceAJobBoundManager(t *testing.T) {
 	}
 }
 
+// TestKeepTheManagerItStarted: a manager that this command started and that is bound all the
+// same will be so again. The command uses it, or none would ever come to serve.
+func TestKeepTheManagerItStarted(t *testing.T) {
+	r, pipe, started := newRig(t), testPipe(t), 0
+	r.h.bound.Store(true)
+	if _, err := r.client(pipe, true, &started).Do(&Request{Op: OpList}, nil); err != nil || started != 1 {
+		t.Fatalf("%v, %d started", err, started)
+	}
+}
+
 func waitPipe(t *testing.T, pipe string) {
 	t.Helper()
 	for range 500 {

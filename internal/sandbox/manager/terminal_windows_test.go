@@ -26,6 +26,10 @@ type fakeTerminals struct {
 	attached int
 	// mute keeps the wrapper from saying that it runs, and loseExit loses a task's exit code.
 	mute, loseExit bool
+	// hangUp ends the connection that asks for a task's terminal and starts nothing, and late
+	// is how long a new terminal has no viewer.
+	hangUp bool
+	late   time.Duration
 }
 
 type fakeTerminal struct {
@@ -105,10 +109,16 @@ func (ts *fakeTerminals) serve(v *fakeVM, c net.Conn, data []byte) {
 	if err := json.Unmarshal(data, &req); err != nil {
 		return
 	}
+	if ts.hangUp && strings.HasPrefix(req.ID, "task-") {
+		return
+	}
 	t, err := ts.find(v, &req)
 	if err != nil {
 		_ = ctl.WriteFrame(c, ctl.TypeError, []byte(err.Error()))
 		return
+	}
+	if req.ID != "" {
+		time.Sleep(ts.late)
 	}
 	if !t.attach(c) {
 		_, _ = io.Copy(io.Discard, c)
@@ -140,6 +150,9 @@ func (ts *fakeTerminals) find(v *fakeVM, req *ctl.TermRequest) (*fakeTerminal, e
 	}
 	if req.ID == "" || ts.m[req.ID] != nil {
 		return nil, fmt.Errorf("a terminal needs a new id, not %q", req.ID)
+	}
+	if req.ID == v.host.refuse {
+		return nil, fmt.Errorf("no %s here", req.ID)
 	}
 	if len(ts.m) >= ctl.MaxTerminals {
 		return nil, fmt.Errorf("this session already has %d terminals", ctl.MaxTerminals)

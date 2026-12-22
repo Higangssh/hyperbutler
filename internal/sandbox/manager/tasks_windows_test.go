@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -582,6 +583,81 @@ func TestStopWithASilentBroker(t *testing.T) {
 	})
 }
 
+// TestAfterAStopThatFailed: a session that a failed stop left running ends its tasks as if
+// nobody had asked for that stop.
+func TestAfterAStopThatFailed(t *testing.T) {
+	// failed starts a task and stops its session while neither the guest nor the broker does it.
+	failed := func(t *testing.T, r *rig, limit time.Duration, program func(*fakeProcess) int32) (string, *fakeVM) {
+		t.Helper()
+		n := r.run("work")
+		v := r.vm(n)
+		v.set(func(v *fakeVM) { v.deaf = true })
+		r.startLimit(n, limit, program)
+		r.h.silent.Store(true)
+		if _, err := r.do(Request{Op: OpStop, Name: n}); err == nil {
+			t.Fatal("stopped")
+		}
+		is(t, r.task(n), task.Running, "")
+		return n, v
+	}
+	t.Run("task stop", func(t *testing.T) {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n, _ := failed(t, r, 0, untilKilled)
+			is(t, r.must(Request{Op: OpTaskStop, Name: n}).Task, task.Stopped, "")
+		})
+	})
+	t.Run("the program ends", func(t *testing.T) {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n, _ := failed(t, r, time.Hour, func(p *fakeProcess) int32 { p.sleep(5 * time.Minute); return 0 })
+			time.Sleep(4 * time.Minute)
+			end := r.task(n)
+			if is(t, end, task.Exited, ""); *end.ExitCode != 0 {
+				t.Fatalf("%+v", end)
+			}
+			if synctest.Wait(); r.h.awake.Load() != 0 {
+				t.Fatal("the PC is still kept awake")
+			}
+			if rec := r.start(n, untilKilled); rec.Task != 2 {
+				t.Fatalf("%+v", rec)
+			}
+		})
+	})
+	t.Run("the program ends during the stop", func(t *testing.T) {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n := r.run("work")
+			r.vm(n).set(func(v *fakeVM) { v.deaf = true })
+			r.start(n, func(p *fakeProcess) int32 { p.sleep(30 * time.Second); return 7 })
+			r.h.silent.Store(true)
+			if _, err := r.do(Request{Op: OpStop, Name: n}); err == nil {
+				t.Fatal("stopped")
+			}
+			synctest.Wait()
+			end := r.task(n)
+			if is(t, end, task.Exited, ""); *end.ExitCode != 7 {
+				t.Fatalf("%+v", end)
+			}
+		})
+	})
+	for name, limit := range map[string]time.Duration{"the limit passes": 10 * time.Minute, "the limit passes during the stop": time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			taskTest(t, func(t *testing.T, r *rig) {
+				began := time.Now()
+				n, v := failed(t, r, limit, untilKilled)
+				r.h.silent.Store(false)
+				limited(t, r, n, v, limit, began)
+			})
+		})
+	}
+	t.Run("the VM ends", func(t *testing.T) {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n, v := failed(t, r, 0, untilKilled)
+			r.h.silent.Store(false)
+			_ = v.Terminate()
+			is(t, r.wait(n), task.Interrupted, task.VMEnded)
+		})
+	})
+}
+
 // TestLimitCountsAwakeTime: a PC that sleeps for eight hours uses up a second of the limit.
 func TestLimitCountsAwakeTime(t *testing.T) {
 	taskTest(t, func(t *testing.T, r *rig) {
@@ -630,6 +706,91 @@ func TestUnreachable(t *testing.T) {
 			is(t, end, task.Interrupted, task.Unreachable)
 			if d := v.seen().cut.Sub(began); d < silentLimit || d > silentLimit+5*time.Second || r.running(n) {
 				t.Fatalf("cut after %s", d)
+			}
+		})
+	}
+}
+
+// TestUnreachableWhileThePCSleeps: a guest that cannot be reached in the moments that Modern
+// Standby lets programs run has not been silent for two minutes. One that stays away once the
+// PC is awake has.
+func TestUnreachableWhileThePCSleeps(t *testing.T) {
+	for _, back := range []bool{true, false} {
+		taskTest(t, func(t *testing.T, r *rig) {
+			var slept atomic.Int64
+			r.m.now = func() time.Time { return time.Now().Add(time.Duration(slept.Load())) }
+			n := r.run("work")
+			r.start(n, untilKilled)
+			v := r.vm(n)
+			v.set(func(v *fakeVM) { v.down = true })
+			v.terminals.get("task-1").drop()
+			for range 960 { // eight hours
+				slept.Add(int64(27 * time.Second))
+				time.Sleep(3 * time.Second)
+			}
+			is(t, r.task(n), task.Running, "")
+			if !v.seen().cut.IsZero() || !r.running(n) {
+				t.Fatal("the VM was ended in the PC's sleep")
+			}
+			v.set(func(v *fakeVM) { v.down = !back })
+			time.Sleep(silentLimit + 5*time.Second)
+			if back {
+				is(t, r.task(n), task.Running, "")
+				return
+			}
+			is(t, r.wait(n), task.Interrupted, task.Unreachable)
+		})
+	}
+}
+
+// TestHungGuest: a guest can stop answering and leave the task's connection open. It counts as
+// silent then, and a program that only prints nothing does not.
+func TestHungGuest(t *testing.T) {
+	for _, d := range []time.Duration{0, 90 * time.Second, time.Hour} {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n := r.run("work")
+			r.start(n, func(p *fakeProcess) int32 { p.sleep(20 * time.Minute); return 0 })
+			v := r.vm(n)
+			time.Sleep(5 * time.Minute)
+			v.set(func(v *fakeVM) { v.hung = d > 0 })
+			began := time.Now()
+			go func() {
+				select {
+				case <-time.After(d):
+				case <-v.gone:
+				}
+				v.set(func(v *fakeVM) { v.hung = false })
+			}()
+			end := r.wait(n)
+			if d < silentLimit {
+				if is(t, end, task.Exited, ""); v.seen().attached != 0 || end.OutputGap {
+					t.Fatalf("connected again %d times: %+v", v.seen().attached, end)
+				}
+				return
+			}
+			is(t, end, task.Interrupted, task.Unreachable)
+			if d := v.seen().cut.Sub(began); d < silentLimit || d > silentLimit+90*time.Second || r.running(n) {
+				t.Fatalf("cut after %s", d)
+			}
+		})
+	}
+}
+
+// TestMuchOutputBeforeTheFirstFrame: a program can print more than the guest keeps before the
+// guest shows its terminal. The record says that some may be missing.
+func TestMuchOutputBeforeTheFirstFrame(t *testing.T) {
+	for size, gap := range map[int]bool{ctl.MaxData - 2: false, 2 * ctl.MaxData: true} {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n := r.run("work")
+			r.vm(n).terminals.late = time.Second
+			r.start(n, func(p *fakeProcess) int32 {
+				p.print(strings.Repeat("x", size))
+				p.sleep(time.Minute)
+				return 0
+			})
+			end := r.wait(n)
+			if end.OutputGap != gap || !gap && end.OutputBytes != int64(size) {
+				t.Fatalf("%d bytes: %+v", size, end)
 			}
 		})
 	}
@@ -906,6 +1067,67 @@ func TestNobodySaysItStarted(t *testing.T) {
 		is(t, rep.Task, task.NotStarted, "")
 		r.vm(n).set(func(v *fakeVM) { v.down = false })
 	})
+}
+
+// TestTheRequestGotLost: the connection breaks before the session says anything, and it knows
+// no such terminal. The command may have run and ended, so it does not read as not started,
+// which would invite a second run. The record says what is known.
+func TestTheRequestGotLost(t *testing.T) {
+	taskTest(t, func(t *testing.T, r *rig) {
+		n := r.run("work")
+		v := r.vm(n)
+		v.terminals.hangUp = true
+		rep, err := r.do(Request{Op: OpTaskStart, Name: n, Argv: []string{"agent"}})
+		if err == nil || !strings.Contains(err.Error(), "before the session said") {
+			t.Fatalf("%v", err)
+		}
+		if is(t, rep.Task, task.Exited, ""); *rep.Task.ExitCode != -1 || !strings.Contains(rep.Task.Detail, "may never have run") {
+			t.Fatalf("%+v", rep.Task)
+		}
+		synctest.Wait()
+		if s := v.seen().started; len(s) != 1 || s[0].ID != "stop-1" {
+			t.Fatalf("%+v", s)
+		}
+		if recs := r.saved(n); recs[0].Detail != rep.Task.Detail {
+			t.Fatalf("on disk: %+v", recs[0])
+		}
+	})
+}
+
+// TestRunNamesItsOwnTask: if another client starts a task as soon as `run`'s own was refused,
+// `run` still answers for its own.
+func TestRunNamesItsOwnTask(t *testing.T) {
+	r := newRig(t)
+	r.h.refuse = "task-1"
+	var others sync.WaitGroup
+	defer others.Wait()
+	ended := make(chan struct{})
+	defer close(ended)
+	req := Request{Op: OpTaskRun, Name: "work", Dir: r.project, Mode: "open", Argv: []string{"agent"}}
+	rep, err := r.m.Handle(context.Background(), &req, func(p string) {
+		if p != "starting the command" {
+			return
+		}
+		others.Go(func() { // it waits for the session's lock, and has it next
+			if _, err := r.do(Request{Op: OpTaskStart, Name: "work", Argv: []string{"agent"}}); err != nil {
+				t.Error(err)
+			}
+		})
+		time.Sleep(100 * time.Millisecond)
+		for range 3 { // from now on, whoever looks for a session waits in a queue
+			others.Go(func() {
+				for !isClosed(ended) {
+					r.m.mu.Lock()
+					time.Sleep(50 * time.Millisecond)
+					r.m.mu.Unlock()
+				}
+			})
+		}
+		time.Sleep(10 * time.Millisecond)
+	})
+	if err != nil || rep.Task.Task != 1 || rep.Task.State != task.NotStarted {
+		t.Fatalf("%v: %+v", err, rep.Task)
+	}
 }
 
 func TestTaskRequestsThatAreRefused(t *testing.T) {

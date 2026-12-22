@@ -111,10 +111,15 @@ chmod 0755 "$root/usr/sbin/init"
 [ -e "$root/usr/sbin/poweroff" ] || ln -s ../bin/busybox "$root/usr/sbin/poweroff"
 
 # Every command the session init runs must be in the tree: a missing one would only show
-# as a failed boot.
-for c in tini busybox mount umount modprobe ip blkid mke2fs e2fsck setpriv pkill env cp chown dd tr wc sleep cat mkfifo; do
+# as a failed boot. So must the last three, which the host's scripts for a background task run
+# (internal/sandbox/task/guest.go): without them every task would seem to fail by itself.
+for c in tini busybox mount umount modprobe ip blkid mke2fs e2fsck setpriv pkill env cp chown dd tr wc sleep cat mkfifo stty setsid grep; do
 	chroot "$root" sh -c "command -v $c" >/dev/null || { echo "the tree has no $c" >&2; exit 1; }
 done
+# A task's exit code comes through setsid. Busybox's has no -w.
+code=0
+chroot "$root" setsid -w -- sh -c 'exit 7' || code=$?
+[ "$code" = 7 ] || { echo "setsid -w gives $code for a program that exits with 7" >&2; exit 1; }
 
 # Kernel modules: the decompressed set of the Docker image's build.
 rm -rf "$root/usr/lib/modules"
