@@ -34,6 +34,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/review"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/session"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/wire"
 	"github.com/Higangssh/hyperbutler/internal/transport"
 )
@@ -47,8 +48,12 @@ const (
 
 	agentWait    = 60 * time.Second // from the VM's start until sbxd answers
 	shutdownWait = 20 * time.Second
-	reviewWait   = 10 * time.Minute
-	copyWait     = 30 * time.Minute
+	// Only the broker can end a VM, and it may not answer: it is asked every askAgain, and
+	// `stop` gives up after endWait.
+	askAgain   = time.Second
+	endWait    = 90 * time.Second
+	reviewWait = 10 * time.Minute
+	copyWait   = 30 * time.Minute
 	// maxBundleOut bounds the commits a session sends back.
 	maxBundleOut = 2 << 30
 	// maxReviewText bounds the diff text of one review; the rest is listed without it.
@@ -59,8 +64,42 @@ const (
 type VM interface {
 	Dialer(port uint32, wait time.Duration) transport.Dialer
 	Gone() <-chan struct{}
+	// CutNetwork ends the VM's network at once, and asks neither the guest nor the broker.
+	CutNetwork()
 	Terminate() error
 	Close() error
+}
+
+// runningVM is a session's VM for as long as the manager holds it. A task uses it without the
+// session's lock, so Close waits for a Terminate in progress, and a later one does nothing:
+// the session's next VM has the same name for the broker.
+type runningVM struct {
+	VM
+	// over ends when the VM is gone or the manager lets go of it.
+	over  context.Context
+	letGo context.CancelFunc
+	mu    sync.Mutex
+}
+
+// ended reports whether the VM is gone. over can end a moment later.
+func (vm *runningVM) ended() bool { return vm.over.Err() != nil || isClosed(vm.Gone()) }
+
+// Terminate asks once for the VM's end.
+func (vm *runningVM) Terminate() error {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if vm.ended() {
+		return nil
+	}
+	return vm.VM.Terminate()
+}
+
+// Close lets go of the VM.
+func (vm *runningVM) Close() error {
+	vm.mu.Lock()
+	vm.letGo()
+	vm.mu.Unlock()
+	return vm.VM.Close()
 }
 
 // BootRequest is what Host.Boot gets.
@@ -83,7 +122,10 @@ type Host interface {
 type Manager struct {
 	host  Host
 	store store
+	tasks *task.Store
 	log   *slog.Logger
+	// now is what the tasks' time limits go by; time.Now but in a test.
+	now func() time.Time
 	// git is the git executable the project's history goes through.
 	git string
 
@@ -105,9 +147,10 @@ type sess struct {
 	rec     *Record
 	running atomic.Bool
 	terms   atomic.Uint32
+	tasks   taskList
 
 	mu     sync.Mutex
-	vm     VM
+	vm     *runningVM
 	policy *egress.Policy
 	sent   map[string]copyin.Copied
 	// The newest review that was printed to a console, which a plain apply writes, and the
@@ -160,7 +203,7 @@ func New(host Host, dir string, log *slog.Logger) (*Manager, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	m := &Manager{host: host, store: store{dir: dir}, log: log, git: "git", sessions: map[string]*sess{}, lastBusy: time.Now()}
+	m := &Manager{host: host, store: store{dir: dir}, tasks: task.NewStore(dir), log: log, now: time.Now, git: "git", sessions: map[string]*sess{}, lastBusy: time.Now()}
 	recs, errs := m.store.load()
 	for _, err := range errs {
 		log.Warn("a session's record could not be read", "err", err)
@@ -177,6 +220,7 @@ func New(host Host, dir string, log *slog.Logger) (*Manager, error) {
 		used[r.Slot] = true
 		m.sessions[r.Name] = &sess{rec: r, sent: sentFromRecord(r.Sent)}
 	}
+	m.loadTasks()
 	return m, nil
 }
 
@@ -198,7 +242,7 @@ func (m *Manager) IdleSince() time.Time {
 }
 
 // Close ends every running session, in order if the guest answers soon; their disks and
-// records stay.
+// records stay. It returns when the tasks' ends are saved, or cannot be.
 func (m *Manager) Close() {
 	m.mu.Lock()
 	all := make([]*sess, 0, len(m.sessions))
@@ -209,6 +253,7 @@ func (m *Manager) Close() {
 	for _, s := range all {
 		s.mu.Lock()
 		if s.vm != nil {
+			s.tasks.ending(task.ManagerEnded)
 			if askShutdown(context.Background(), s.vm) == nil {
 				select {
 				case <-s.vm.Gone():
@@ -218,6 +263,7 @@ func (m *Manager) Close() {
 			m.endVM(s)
 		}
 		s.mu.Unlock()
+		s.tasks.settle()
 	}
 }
 
@@ -248,8 +294,12 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 		return Reply{}, nil
 	case OpRun:
 		return m.run(ctx, req, progress)
+	case OpTaskRun:
+		return m.taskRun(ctx, req, progress)
 	case OpList:
 		return m.list(), nil
+	case OpTaskList:
+		return m.taskList(req.Name)
 	}
 	s, err := m.find(req.Name)
 	if err != nil {
@@ -276,13 +326,31 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 		return m.allow(s, req.Allow)
 	case OpBlocked:
 		return m.blocked(s)
+	case OpTaskStart:
+		return m.taskStart(ctx, s, req)
+	case OpTaskGet, OpTaskOutput, OpTaskStop:
+		t, err := s.task(req.Task)
+		if err != nil {
+			return Reply{}, err
+		}
+		switch req.Op {
+		case OpTaskGet:
+			return t.get(ctx, taskWait(req)), nil
+		case OpTaskOutput:
+			return t.read(ctx, req.Offset, taskWait(req))
+		}
+		return t.halt(ctx)
 	}
 	return Reply{}, fmt.Errorf("unknown request %q", req.Op)
 }
 
 func info(s *sess) Info {
 	r := s.rec
-	return Info{Name: r.Name, Dir: r.Dir, Running: s.running.Load(), Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created}
+	in := Info{Name: r.Name, Dir: r.Dir, Running: s.running.Load(), Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created}
+	if t := s.tasks.get(0); t != nil {
+		in.Task = t.record()
+	}
+	return in
 }
 
 func (m *Manager) list() Reply {
@@ -356,7 +424,18 @@ func (m *Manager) reserve(req *Request) (*sess, error) {
 			return s, nil
 		}
 	}
-	return nil, fmt.Errorf("you already have %d sessions; `hyperbutler sandbox rm NAME` removes one", MaxSlot)
+	var done []string
+	for name, s := range m.sessions {
+		if s.tasks.get(0) != nil && s.tasks.running() == nil {
+			done = append(done, name)
+		}
+	}
+	hint := ""
+	if len(done) > 0 {
+		sort.Strings(done)
+		hint = "; the tasks of these have ended: " + strings.Join(done, ", ")
+	}
+	return nil, fmt.Errorf("you already have %d sessions; `hyperbutler sandbox rm NAME` removes one%s", MaxSlot, hint)
 }
 
 func (m *Manager) forget(s *sess) {
@@ -419,6 +498,9 @@ func (m *Manager) run(ctx context.Context, req *Request, progress func(string)) 
 		if err := m.host.RemoveDisk(s.rec.Slot); err != nil {
 			return Reply{}, err
 		}
+		if err := m.removeTasks(s.rec.Name); err != nil {
+			return Reply{}, err
+		}
 	}
 	if s.rec.DiskMeta, err = m.host.CreateDisk(s.rec.Slot, size); err != nil {
 		return Reply{}, err
@@ -451,6 +533,12 @@ func (m *Manager) run(ctx context.Context, req *Request, progress func(string)) 
 	if err := m.store.save(s.rec); err != nil {
 		return Reply{}, err
 	}
+	if req.Op == OpTaskRun {
+		progress("starting the command")
+		if _, err := m.startTask(s, req); err != nil {
+			return Reply{}, err
+		}
+	}
 	r := Reply{Files: len(plan.Files), Bytes: plan.Total}
 	for _, sk := range plan.Skipped {
 		r.Skipped = append(r.Skipped, Skipped{Path: review.Escape(sk.Path), Reason: sk.Reason})
@@ -466,15 +554,22 @@ func (m *Manager) sessionOf(s *sess) *session.Session {
 
 // boot starts s's VM and watches for its end. The caller holds s.mu.
 func (m *Manager) boot(ctx context.Context, s *sess, hook netstack.Egress) error {
-	vm, err := m.host.Boot(ctx, BootRequest{Name: s.rec.Name, Slot: s.rec.Slot, CPUs: s.rec.CPUs, MemoryMB: s.rec.MemoryMB, DiskMeta: s.rec.DiskMeta, Egress: hook})
+	booted, err := m.host.Boot(ctx, BootRequest{Name: s.rec.Name, Slot: s.rec.Slot, CPUs: s.rec.CPUs, MemoryMB: s.rec.MemoryMB, DiskMeta: s.rec.DiskMeta, Egress: hook})
 	if err != nil {
 		return err
 	}
+	vm := &runningVM{VM: booted}
+	vm.over, vm.letGo = context.WithCancel(context.Background())
 	s.vm = vm
 	s.running.Store(true)
 	s.terms.Store(0) // the guest's terminals went with its last boot
 	go func() {
-		<-vm.Gone()
+		select {
+		case <-vm.Gone():
+			vm.letGo()
+		case <-vm.over.Done():
+			return // endVM let go of it
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.vm == vm {
@@ -484,7 +579,39 @@ func (m *Manager) boot(ctx context.Context, s *sess, hook netstack.Egress) error
 	return nil
 }
 
-// endVM releases s's VM. The caller holds s.mu.
+// shutDown asks the guest to shut down and ends the VM if it does not. While the broker does
+// not answer, it is asked again until ctx ends, and the caller keeps the VM: another session on
+// the same connection would keep it running, out of reach.
+func (m *Manager) shutDown(ctx context.Context, name string, vm *runningVM) error {
+	if err := askShutdown(ctx, vm); err != nil {
+		m.log.Warn("ask a session's guest to shut down", "session", name, "err", err)
+	} else {
+		select {
+		case <-vm.over.Done():
+		case <-ctx.Done():
+		case <-time.After(shutdownWait):
+			m.log.Warn("a session's guest did not shut down in time", "session", name)
+		}
+	}
+	for logged := false; ; logged = true {
+		err := vm.Terminate()
+		if err == nil {
+			return nil
+		}
+		if !logged {
+			m.log.Warn("a session's VM could not be ended; trying again", "session", name, "err", err)
+		}
+		select {
+		case <-vm.over.Done():
+			return nil
+		case <-ctx.Done():
+			return err
+		case <-time.After(askAgain):
+		}
+	}
+}
+
+// endVM releases s's VM, and with it ends the task that ran there. The caller holds s.mu.
 func (m *Manager) endVM(s *sess) {
 	if s.vm != nil {
 		_ = s.vm.Terminate()
@@ -492,6 +619,9 @@ func (m *Manager) endVM(s *sess) {
 			m.log.Warn("close a session's VM", "session", s.rec.Name, "err", err)
 		}
 		s.vm = nil
+		if t := s.tasks.running(); t != nil {
+			<-t.ended
+		}
 	}
 	s.running.Store(false)
 	s.console, s.other = nil, nil
@@ -657,10 +787,11 @@ func sameDir(a, b string) (bool, error) {
 func (m *Manager) start(ctx context.Context, s *sess, progress func(string)) (Reply, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.vm != nil {
+	if s.vm != nil && !s.vm.ended() {
 		in := info(s)
 		return Reply{Session: &in}, nil
 	}
+	m.endVM(s) // one that ended just now
 	hook, pol, err := policyFor(s.rec.Mode, s.rec.Allow)
 	if err != nil {
 		return Reply{}, err
@@ -676,12 +807,16 @@ func (m *Manager) start(ctx context.Context, s *sess, progress func(string)) (Re
 
 // stop ends s's VM, in an orderly way when it can. An unnamed session and one being
 // removed are deleted with it, which refuses while there are changes nobody applied:
-// losing an agent's work to a command meant to tidy up costs more than a second command.
+// losing an agent's work to a command meant to tidy up costs more than a second command. So
+// it does while a task runs, which may be about to make some.
 func (m *Manager) stop(ctx context.Context, s *sess, discard, remove bool, progress func(string)) (Reply, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	gone := remove || !s.rec.Kept
 	if gone && !discard {
+		if t := s.tasks.running(); t != nil {
+			return Reply{}, fmt.Errorf("%s/%d still runs, and this removes the session with its work; `hyperbutler sandbox task stop %s` ends the task alone, --discard removes the session anyway", s.rec.Name, t.rec.Task, s.rec.Name)
+		}
 		if s.vm == nil {
 			return Reply{}, fmt.Errorf("%s is stopped, so its changes cannot be listed; `hyperbutler sandbox start %s` runs it, --discard removes it with whatever it holds", s.rec.Name, s.rec.Name)
 		}
@@ -710,15 +845,12 @@ func (m *Manager) stop(ctx context.Context, s *sess, discard, remove bool, progr
 	}
 	if s.vm != nil {
 		progress("stopping the session's VM")
-		vm := s.vm
-		if err := askShutdown(ctx, vm); err != nil {
-			m.log.Warn("ask a session's guest to shut down", "session", s.rec.Name, "err", err)
-		} else {
-			select {
-			case <-vm.Gone():
-			case <-time.After(shutdownWait):
-				m.log.Warn("a session's guest did not shut down in time", "session", s.rec.Name)
-			}
+		s.tasks.ending(task.SessionStopped)
+		ectx, cancel := context.WithTimeout(ctx, endWait)
+		err := m.shutDown(ectx, s.rec.Name, s.vm)
+		cancel()
+		if err != nil {
+			return Reply{}, fmt.Errorf("the VM of %s may still run: %w; run this again", s.rec.Name, err)
 		}
 		m.endVM(s)
 	}
@@ -726,6 +858,10 @@ func (m *Manager) stop(ctx context.Context, s *sess, discard, remove bool, progr
 	if gone {
 		// The record last: a crash before it leaves a session that can be removed again.
 		if err := m.host.RemoveDisk(s.rec.Slot); err != nil {
+			return Reply{}, err
+		}
+		s.tasks.settle()
+		if err := m.removeTasks(s.rec.Name); err != nil {
 			return Reply{}, err
 		}
 		if err := m.store.remove(s.rec.Name); err != nil {
@@ -1184,6 +1320,9 @@ func (m *Manager) Term(ctx context.Context, req *Request) (net.Conn, string, err
 	}
 	if len(req.Env) > ctl.MaxEnv || len(req.Argv) > ctl.MaxArgs {
 		return nil, "", errors.New("too many arguments or variables for a terminal")
+	}
+	if req.Attach == "main" && s.terms.Load() == 0 && s.tasks.get(0) != nil {
+		return nil, "", fmt.Errorf("%s has no terminal, only a task; `hyperbutler sandbox task logs %s` shows its output, `hyperbutler sandbox shell %s` opens a terminal", s.rec.Name, s.rec.Name, s.rec.Name)
 	}
 	if req.Attach != "" && !terminalID.MatchString(req.Attach) {
 		return nil, "", fmt.Errorf("%q is not a terminal: main, or sh-2 and on", req.Attach)

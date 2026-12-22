@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 // session's disk.
 type fakeVM struct {
 	t    *testing.T
+	host *fakeHost
 	dir  string
 	gone chan struct{}
 	once sync.Once
@@ -38,15 +40,43 @@ type fakeVM struct {
 	// stall makes the review port accept and then say nothing.
 	stall bool
 	wg    sync.WaitGroup
+
+	terminals fakeTerminals
+	processes sync.Map // the *fakeTerminal of every task's program
+	// cut is when the network was cut, and asked how often the broker was asked to end the VM.
+	cut   time.Time
+	asked int
+	// deaf makes the guest ignore a shutdown request, though it says yes, and down makes it
+	// answer nothing at all.
+	deaf, down, released bool
 }
 
-func (v *fakeVM) Dialer(port uint32, _ time.Duration) transport.Dialer {
-	return transport.DialerFunc(func(context.Context) (net.Conn, error) {
+func (v *fakeVM) Dialer(port uint32, wait time.Duration) transport.Dialer {
+	return transport.DialerFunc(func(ctx context.Context) (net.Conn, error) {
+		v.mu.Lock()
+		down := v.down
+		v.mu.Unlock()
+		if down {
+			ctx, cancel := context.WithTimeout(ctx, wait)
+			defer cancel()
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
 		a, b := net.Pipe()
 		v.wg.Add(1)
 		go func() {
 			defer v.wg.Done()
+			served := make(chan struct{})
+			defer close(served)
 			defer func() { _ = b.Close() }()
+			go func() {
+				// A connection ends with its VM.
+				select {
+				case <-v.gone:
+					_ = b.Close()
+				case <-served:
+				}
+			}()
 			v.serve(port, b)
 		}()
 		return a, nil
@@ -79,10 +109,19 @@ func (v *fakeVM) serve(port uint32, c net.Conn) {
 		}
 		_ = workspace.Serve(c, root, b)
 	case ctl.Port:
-		t, _, _ := ctl.ReadFrame(c)
+		t, data, _ := ctl.ReadFrame(c)
 		if t == ctl.TypeShutdown {
 			_ = ctl.WriteFrame(c, ctl.TypeExit, ctl.Exit(0))
-			v.once.Do(func() { close(v.gone) })
+			v.mu.Lock()
+			deaf := v.deaf
+			v.mu.Unlock()
+			if !deaf {
+				v.once.Do(func() { close(v.gone) })
+			}
+			return
+		}
+		if t == ctl.TypeTerm {
+			v.terminals.serve(v, c, data)
 			return
 		}
 		if t == ctl.TypeHead && v.head != "" {
@@ -95,8 +134,44 @@ func (v *fakeVM) serve(port uint32, c net.Conn) {
 }
 
 func (v *fakeVM) Gone() <-chan struct{} { return v.gone }
-func (v *fakeVM) Terminate() error      { v.once.Do(func() { close(v.gone) }); return nil }
-func (v *fakeVM) Close() error          { v.wg.Wait(); return nil }
+
+// Close ends the VM too, as the end of the manager's process would. released says that the
+// manager let go of a VM that still ran.
+func (v *fakeVM) Close() error {
+	v.once.Do(func() {
+		v.mu.Lock()
+		v.released = true
+		v.mu.Unlock()
+		close(v.gone)
+	})
+	v.wg.Wait()
+	return nil
+}
+
+func (v *fakeVM) Terminate() error {
+	v.mu.Lock()
+	v.asked++
+	v.mu.Unlock()
+	if v.host.silent.Load() {
+		return errors.New("the broker does not answer")
+	}
+	v.once.Do(func() { close(v.gone) })
+	return nil
+}
+
+func (v *fakeVM) set(f func(v *fakeVM)) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	f(v)
+}
+
+func (v *fakeVM) CutNetwork() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.cut.IsZero() {
+		v.cut = time.Now()
+	}
+}
 
 type fakeHost struct {
 	t           *testing.T
@@ -105,6 +180,11 @@ type fakeHost struct {
 	disks       map[uint8]bool
 	boots       int
 	removeFails int
+	// silent is a broker that does not answer.
+	silent atomic.Bool
+	// program is what a task runs, and stopper what the stop script does, if not the default.
+	program func(*fakeProcess) int32
+	stopper func(*fakeVM) int32
 }
 
 func (h *fakeHost) Boot(_ context.Context, r BootRequest) (VM, error) {
@@ -112,7 +192,7 @@ func (h *fakeHost) Boot(_ context.Context, r BootRequest) (VM, error) {
 	defer h.mu.Unlock()
 	h.boots++
 	// A new VM each boot, on the disk the slot had.
-	v := &fakeVM{t: h.t, gone: make(chan struct{})}
+	v := &fakeVM{t: h.t, host: h, gone: make(chan struct{})}
 	if old := h.vms[r.Slot]; old != nil {
 		old.mu.Lock()
 		v.dir, v.base = old.dir, old.base

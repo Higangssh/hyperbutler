@@ -277,8 +277,8 @@ func TestStore(t *testing.T) {
 	}
 
 	// 13 ended tasks and a running one: 1, 3 and 4 go.
-	if err := s.Trim("x"); err != nil {
-		t.Fatal(err)
+	if old, err := s.Trim("x"); err != nil || !slices.Equal(old, []int{1, 3, 4}) {
+		t.Fatalf("Trim: %v, %v", old, err)
 	}
 	want := []string{"x.json", "x.task-1.task-1.task", "x.task-2.out-0"}
 	for _, n := range []string{"2", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"} {
@@ -293,7 +293,7 @@ func TestStore(t *testing.T) {
 		t.Fatalf("strays %v, %v", got, err)
 	}
 	for _, bad := range []string{"", "..", "X"} {
-		if s.RemoveSession(bad) == nil || s.Trim(bad) == nil {
+		if _, err := s.Trim(bad); err == nil || s.RemoveSession(bad) == nil {
 			t.Fatalf("took the session name %q", bad)
 		}
 	}

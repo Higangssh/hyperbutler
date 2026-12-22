@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+
+	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
 )
 
 // Op names a request.
@@ -42,6 +44,24 @@ const (
 	OpPing        Op = "ping"
 	// OpQuit ends the manager and every running session (uninstall).
 	OpQuit Op = "quit"
+
+	// Background tasks (ADR 0014). They are no fields of the requests above: an older manager
+	// would ignore those, make the session and never start the task.
+
+	// OpTaskRun is OpRun and OpTaskStart in one. The session is always kept.
+	OpTaskRun Op = "task-run"
+	// OpTaskStart starts a task in a running session. The reply comes when the session has
+	// taken the command, or has refused it: the task's state is then not-started, and that is
+	// no error. With an error and a task, nobody knows whether it runs.
+	OpTaskStart Op = "task-start"
+	// OpTaskList lists the tasks of the session Name, or of all of them.
+	OpTaskList Op = "task-ls"
+	// OpTaskGet returns a task's record, after its end if that comes within WaitMS.
+	OpTaskGet Op = "task-get"
+	// OpTaskOutput returns a piece of a task's output, after waiting up to WaitMS for one.
+	OpTaskOutput Op = "task-output"
+	// OpTaskStop ends a task's program and leaves the session.
+	OpTaskStop Op = "task-stop"
 )
 
 // Request is one JSON line from the client.
@@ -82,12 +102,22 @@ type Request struct {
 	// OpCommits.
 	Branch string `json:"branch,omitempty"`
 
-	// OpTerm.
+	// OpTerm. OpTaskRun and OpTaskStart take Argv and Env (NAME=value) too.
 	Attach string   `json:"attach,omitempty"`
 	Argv   []string `json:"argv,omitempty"`
 	Env    []string `json:"env,omitempty"`
 	Cols   uint16   `json:"cols,omitempty"`
 	Rows   uint16   `json:"rows,omitempty"`
+
+	// OpTaskRun and OpTaskStart: the task's time limit, 0 for none.
+	LimitSeconds int64 `json:"limitSeconds,omitempty"`
+
+	// OpTaskGet, OpTaskOutput and OpTaskStop: the task's number, 0 for the newest.
+	Task int `json:"task,omitempty"`
+	// OpTaskGet and OpTaskOutput wait for at most 25 s; the client asks again.
+	WaitMS int64 `json:"waitMS,omitempty"`
+	// OpTaskOutput: where to read from, in all that the task printed.
+	Offset int64 `json:"offset,omitempty"`
 }
 
 // Reply is one JSON line to the client: any number with Progress, then one without. Text
@@ -113,6 +143,21 @@ type Reply struct {
 	BlockedLost uint64    `json:"blockedLost,omitempty"`
 
 	Terminal string `json:"terminal,omitempty"` // OpTerm: the ID `attach` takes to come back
+
+	Task   *task.Record   `json:"task,omitempty"`   // OpTaskRun, OpTaskStart, OpTaskGet, OpTaskStop
+	Tasks  []*task.Record `json:"tasks,omitempty"`  // OpTaskList, by session and number
+	Output *OutputChunk   `json:"output,omitempty"` // OpTaskOutput
+}
+
+// OutputChunk is a piece of a task's output as the session printed it, unescaped. It is what
+// task.Chunk is: Data starts at the offset At, which is above the one asked for if the bytes
+// in between are not kept, and nothing will follow End once Done is set.
+type OutputChunk struct {
+	Start int64  `json:"start"`
+	End   int64  `json:"end"`
+	At    int64  `json:"at"`
+	Data  []byte `json:"data,omitempty"`
+	Done  bool   `json:"done,omitempty"`
 }
 
 // Info describes one session.
@@ -124,6 +169,8 @@ type Info struct {
 	Mode     string    `json:"mode"`
 	MemoryMB int       `json:"memoryMB"`
 	Created  time.Time `json:"created"`
+	// Task is the session's newest task.
+	Task *task.Record `json:"task,omitempty"`
 }
 
 // Skipped is a project file left out of the copy.

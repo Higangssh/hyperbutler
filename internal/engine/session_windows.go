@@ -118,6 +118,7 @@ type SessionVM struct {
 	Lease
 	info RuntimeInfo
 	net  *guestNet
+	cut  sync.Once // closes net
 	stop context.CancelFunc
 	img  *imageset.Set
 }
@@ -271,11 +272,18 @@ func (s *SessionVM) Dialer(port uint32, wait time.Duration) transport.Dialer {
 	})
 }
 
+// CutNetwork ends the VM's network and leaves the VM. The network is in this process, so this
+// needs neither the guest nor the broker.
+func (s *SessionVM) CutNetwork() {
+	s.stop()
+	s.cut.Do(s.net.close)
+}
+
 // Close ends the network and releases the VM, which stops if it still runs.
 func (s *SessionVM) Close() error {
 	s.stop()
 	err := s.Lease.Close()
-	s.net.close()
+	s.CutNetwork()
 	if s.img != nil {
 		_ = s.img.Close()
 	}

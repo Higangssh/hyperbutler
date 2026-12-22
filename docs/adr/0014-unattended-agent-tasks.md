@@ -175,7 +175,7 @@ hyperbutler sandbox task stop [--json] REF
   or `wait` ends only that command.
 - `task stop` ends the program and keeps the session, so the changes can be read. `sandbox stop`
   ends the session and the task with it. `sandbox rm` refuses while a task runs, unless
-  `--discard` is given.
+  `--discard` is given. So does the `stop` of an unnamed session, because it deletes the session.
 - None of these commands asks a question. A missing image is an error that names `sandbox
   install`, even in a console, where a plain `run` offers the download.
 - `sandbox ls` shows each session's newest task. `sandbox attach` to a session that has only a
@@ -247,7 +247,9 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
 ```
 
 - The one byte that the wrapper prints first tells the manager that the session took the command.
-  It is not recorded. If neither it nor an error comes within 30 s, `run` and `start` return 1.
+  It is not recorded. If neither it nor an error comes within 30 s, `run` and `start` return 1,
+  and the task stays `running` until the manager knows more. A session that takes no connection
+  for 30 s was sent nothing, so that is `not-started`.
 - A program that asks a question should fail, not wait for nobody. Standard input is empty, and
   `setsid` leaves the program without a controlling terminal, so opening `/dev/tty` fails. An
   empty input alone is not enough: `ssh` asks about an unknown host key on `/dev/tty`, and would
@@ -276,9 +278,10 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
 - **Limit without a broker.** Only the broker can end a VM. While it does not answer, the manager
   asks again every second and keeps the VM's handle; today it lets go of it after one failed
   try. Until the VM is gone the task stays `running`, and `detail` says that the limit passed and
-  the network is cut. Closing the shared connection instead was rejected. It would end every
-  session of the user, and end none sooner: the broker frees a closed connection's VMs under the
-  same per-user lock that the stuck call holds.
+  the network is cut. `sandbox stop` asks for 90 s, then fails and keeps the handle too. Closing
+  the shared connection instead was rejected. It would end every session of the user, and end none
+  sooner: the broker frees a closed connection's VMs under the same per-user lock that the stuck
+  call holds.
 - The limit counts seconds the PC was awake. The manager looks at the clock once a second. If more
   than 5 s passed since the last look, the PC slept, and that counts as one second. A night of
   sleep does not use up a limit. In Modern Standby, Windows lets programs run for a moment again
@@ -302,7 +305,7 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
   exit code was lost: `sbxd` forgets a finished terminal even if sending the code failed. The VM
   stays, with the user's other terminals. The manager runs the stop script. If it found nothing,
   the task is `exited` with code -1. If it ended something, the task is `interrupted`, with
-  `terminal-lost`. If the script cannot run, the next rule applies.
+  `terminal-lost`. If the script cannot run or something survives it, the next rule applies.
 - If the guest does not answer for two awake minutes (`unreachable`), the manager ends the VM as
   for the limit.
 - A full host disk does not stop the task. What could not be written counts as dropped.
@@ -371,7 +374,7 @@ In the private `sandbox` folder, next to the session's record:
 | Windows: sign-out, restart | the manager now watches for it as the engine does, and shuts all sessions down side by side within the 20 s it can hold | the same |
 | Windows: power cut | as for a killed manager | the same |
 | Windows: sleep | pauses with the PC, then the manager attaches again if it has to | nothing |
-| An MSI upgrade | the installer asks the manager to quit, as it stops the engine | the same as a stopped session |
+| An MSI upgrade | the installer asks the manager to quit, as it stops the engine; `interrupted`, `manager-ended` | the same as a stopped session |
 
 - A task is never started again by itself. Running an agent twice costs money, may do things
   twice, and the `--env` values are gone.

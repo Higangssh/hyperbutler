@@ -221,12 +221,13 @@ func (s *Store) Next(session string) (int, error) {
 	return n + 1, nil
 }
 
-// Trim removes all but the newest ended tasks of a session. A task without a readable record
-// counts as ended, or its output would stay for as long as the session.
-func (s *Store) Trim(session string) error {
+// Trim removes all but the newest ended tasks of a session, and returns the numbers of those
+// it removed. A task without a readable record counts as ended, or its output would stay for as
+// long as the session.
+func (s *Store) Trim(session string) ([]int, error) {
 	files, err := s.filesOf(session)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	recs, _ := s.Load(session)
 	var ended []int
@@ -238,7 +239,7 @@ func (s *Store) Trim(session string) error {
 	}
 	slices.Sort(ended)
 	old := ended[:max(0, len(ended)-keptTasks)]
-	return s.remove(slices.DeleteFunc(files, func(f file) bool { return !slices.Contains(old, f.task) }))
+	return old, s.remove(slices.DeleteFunc(files, func(f file) bool { return !slices.Contains(old, f.task) }))
 }
 
 // RemoveSession removes every file of a session's tasks. Their outputs must be closed.
