@@ -131,6 +131,11 @@ What ends a task, as `task ls` shows it:
 | `interrupted (terminal-lost)` | the session lost track of the program, and it was ended | `diff` |
 | `not-started` | the session did not take the command; the reason is with it | `task start`, or `rm` |
 
+"The work stays" means what had reached the session's disk. A VM that ends without a shutdown,
+because it hung or its sandbox process was killed, can lose what was written in the last half
+minute, as after a power cut: a new file can then be empty. The time that such a task ran can be
+up to a minute short.
+
 Closing the window, or the program that started the task, does not end it. A task is never started
 again by itself: that could cost money, or do things twice. A program that the task leaves running in
 the background is no longer part of it, so neither the limit nor `task stop` ends that one; `sandbox

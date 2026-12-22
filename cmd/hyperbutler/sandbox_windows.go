@@ -870,8 +870,16 @@ func sandboxApply(in *install, args []string, stdout, stderr io.Writer) (int, er
 	if err != nil {
 		return 1, err
 	}
+	return showApplied(r.Outcomes, stdout, stderr), nil
+}
+
+// showApplied prints what an apply did and returns its exit code.
+func showApplied(all []manager.Outcome, stdout, stderr io.Writer) int {
+	if len(all) == 0 {
+		_, _ = fmt.Fprintln(stderr, "nothing to apply: the review has no change that is not applied yet")
+	}
 	code := 0
-	for _, o := range r.Outcomes {
+	for _, o := range all {
 		if o.Error != "" {
 			code = 1
 			_, _ = fmt.Fprintf(stdout, "not applied: %s: %s\n", o.Path, o.Error)
@@ -879,7 +887,7 @@ func sandboxApply(in *install, args []string, stdout, stderr io.Writer) (int, er
 		}
 		_, _ = fmt.Fprintf(stdout, "applied: %s\n", o.Path)
 	}
-	return code, nil
+	return code
 }
 
 func sandboxCommits(in *install, args []string, stdout, stderr io.Writer) (int, error) {

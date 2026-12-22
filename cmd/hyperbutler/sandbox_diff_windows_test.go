@@ -131,3 +131,23 @@ func TestApplyArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestShowApplied(t *testing.T) {
+	for name, c := range map[string]struct {
+		all         []manager.Outcome
+		out, errOut string
+		code        int
+	}{
+		"applied": {[]manager.Outcome{{Path: "a"}}, "applied: a\n", "", 0},
+		"refused": {[]manager.Outcome{{Path: "a"}, {Path: "b", Error: "why"}}, "applied: a\nnot applied: b: why\n", "", 1},
+		// Silence would read as success.
+		"again": {nil, "", "nothing to apply: the review has no change that is not applied yet\n", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out, errOut strings.Builder
+			if code := showApplied(c.all, &out, &errOut); code != c.code || out.String() != c.out || errOut.String() != c.errOut {
+				t.Errorf("code %d, %q, %q", code, out.String(), errOut.String())
+			}
+		})
+	}
+}

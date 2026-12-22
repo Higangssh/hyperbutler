@@ -490,7 +490,8 @@ removing or renaming one means a new version.
   `schema` and `tasks`, by session and number. `sandbox task wait`: `schema`, `timedOut` (the
   `--timeout` passed and a task still runs) and `tasks`, in the order asked.
   Each task has `session`, `task` (its number), `state`, `command` (redacted), `envNames`
-  (names, never values), `started`, `ranSeconds` (while the PC was awake), `limitSeconds` (0: no
+  (names, never values), `started`, `ranSeconds` (while the PC was awake; saved
+  once a minute, so up to a minute short if the sandbox process was killed), `limitSeconds` (0: no
   limit), `outputBytes` (all output), `outputDropped` (what is not kept) and `outputGap` (some
   may be missing or repeated), and when known `ended`, `exitCode`, `reason` and `detail`.
   States: `running`, `exited` (the only one with `exitCode`: 128+n after signal n, -1 if nobody

@@ -129,6 +129,26 @@ func exited(s string, n int, code int32) *task.Record {
 	return r
 }
 
+// FuzzParseTaskRef: what is accepted is a session's name, alone or with a number exactly as
+// taskRef prints it, so that no two spellings mean one task.
+func FuzzParseTaskRef(f *testing.F) {
+	for _, s := range []string{"fix", "fix/1", "fix/0", "fix/01", "fix/+1", "/1", "fix/1/2", "fix/99999999999999999999", "../fix/1"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		name, n, err := parseTaskRef(s)
+		if err != nil {
+			return
+		}
+		if err := manager.CheckName(name); err != nil {
+			t.Fatalf("%q -> %q: %v", s, name, err)
+		}
+		if back := taskRef(&task.Record{Session: name, Task: n}); n < 0 || s != back && (n != 0 || s != name) {
+			t.Fatalf("%q -> %q, %d", s, name, n)
+		}
+	})
+}
+
 func TestParseTaskRef(t *testing.T) {
 	for ref, want := range map[string]struct {
 		name string
