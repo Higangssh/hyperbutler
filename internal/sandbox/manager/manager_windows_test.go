@@ -309,6 +309,93 @@ func TestRefusedStopIsNoReview(t *testing.T) {
 	}
 }
 
+// TestUnprintedDiffIsNoReview: a diff whose client left before it had printed the changes
+// showed nobody anything, so it neither permits an apply nor replaces the review before it.
+func TestUnprintedDiffIsNoReview(t *testing.T) {
+	r := newRig(t)
+	n := r.run("work")
+	// serve sends one diff, reads its reply and, if printed, says so and waits for the answer.
+	serve := func(printed bool) {
+		t.Helper()
+		a, b := net.Pipe()
+		done := make(chan struct{})
+		go func() { r.m.Serve(context.Background(), b); close(done) }()
+		enc, dec := json.NewEncoder(a), json.NewDecoder(a)
+		send := func(op Op) {
+			if err := enc.Encode(Request{Op: op, Name: n}); err != nil {
+				t.Error(err)
+			}
+			var rep Reply
+			if err := dec.Decode(&rep); err != nil || rep.Error != "" {
+				t.Errorf("%s: %v %s", op, err, rep.Error)
+			}
+		}
+		send(OpDiff)
+		if printed {
+			send(OpPrinted)
+		}
+		_ = a.Close()
+		<-done
+	}
+	r.guest(n, "a.txt", "nobody saw this\n")
+	serve(false)
+	if _, err := r.do(Request{Op: OpApply, Name: n, All: true}); err == nil {
+		t.Fatal("apply took a diff nobody saw for a review")
+	}
+	r.guest(n, "a.txt", "reviewed\n")
+	serve(true)
+	r.guest(n, "a.txt", "nobody saw this\n")
+	serve(false)
+	r.must(Request{Op: OpApply, Name: n, All: true})
+	if got := r.read("a.txt"); got != "reviewed\n" {
+		t.Fatalf("wrote %q", got)
+	}
+}
+
+// TestPrintedAfterTheVMEnded: the review goes with its VM, also when the client was still
+// printing.
+func TestPrintedAfterTheVMEnded(t *testing.T) {
+	r := newRig(t)
+	n := r.run("work")
+	r.guest(n, "a.txt", "x\n")
+	s, err := r.m.find(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, keep, err := r.m.diff(context.Background(), s, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.must(Request{Op: OpStop, Name: n})
+	r.must(Request{Op: OpStart, Name: n})
+	if err := keep(); err == nil {
+		t.Fatal("kept a review of a VM that ended")
+	}
+	if _, err := r.do(Request{Op: OpApply, Name: n, All: true}); err == nil {
+		t.Fatal("applied it")
+	}
+}
+
+// TestAllLeavesBinaryOut: one NUL byte makes a diff say only "binary", so --all must not
+// take the file as read.
+func TestAllLeavesBinaryOut(t *testing.T) {
+	r := newRig(t)
+	n := r.run("work")
+	r.guest(n, "a.txt", "one\x00\nhidden\n")
+	rep := r.must(Request{Op: OpDiff, Name: n})
+	if a := item(rep, "a.txt"); a == nil || !a.Binary || !a.Unshown {
+		t.Fatalf("%+v", a)
+	}
+	out := r.must(Request{Op: OpApply, Name: n, All: true})
+	if len(out.Outcomes) != 1 || !strings.Contains(out.Outcomes[0].Error, "did not show") || r.read("a.txt") != "one\ntwo\n" {
+		t.Fatalf("%+v", out.Outcomes)
+	}
+	r.must(Request{Op: OpApply, Name: n, Paths: []string{"a.txt"}})
+	if r.read("a.txt") != "one\x00\nhidden\n" {
+		t.Fatal("--path did not apply it")
+	}
+}
+
 func TestApplyNeedsAReview(t *testing.T) {
 	r := newRig(t)
 	n := r.run("work")

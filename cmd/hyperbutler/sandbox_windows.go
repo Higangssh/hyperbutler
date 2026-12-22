@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -678,15 +679,31 @@ func sandboxDiff(in *install, args []string, stdout, stderr io.Writer) (int, err
 	if len(pos) != 1 {
 		return 2, errors.New("sandbox diff takes one session name")
 	}
-	r, err := sandboxOne(in, &manager.Request{Op: manager.OpDiff, Name: pos[0], StatOnly: *stat}, stderr)
+	c, err := sandboxClient(in)
 	if err != nil {
 		return 1, err
 	}
-	if len(r.Items) == 0 {
-		_, _ = fmt.Fprintln(stdout, "no changes")
-		return 0, nil
+	defer func() { _ = c.Close() }()
+	r, err := c.Do(&manager.Request{Op: manager.OpDiff, Name: pos[0], StatOnly: *stat}, func(p string) { _, _ = fmt.Fprintln(stderr, p) })
+	if err != nil {
+		return 1, err
 	}
-	for _, it := range r.Items {
+	// apply writes what was printed here, so a print that failed is no review.
+	if err := printDiff(stdout, r.Items); err != nil {
+		return 1, fmt.Errorf("print the changes: %w; nothing was reviewed", err)
+	}
+	if _, err := c.Do(&manager.Request{Op: manager.OpPrinted, Name: pos[0]}, nil); err != nil {
+		return 1, fmt.Errorf("keep this review for apply: %w", err)
+	}
+	return 0, nil
+}
+
+func printDiff(out io.Writer, items []manager.DiffItem) error {
+	stdout := bufio.NewWriter(out)
+	if len(items) == 0 {
+		_, _ = fmt.Fprintln(stdout, "no changes")
+	}
+	for _, it := range items {
 		note := ""
 		switch {
 		case it.Refused != "":
@@ -710,7 +727,7 @@ func sandboxDiff(in *install, args []string, stdout, stderr io.Writer) (int, err
 			_, _ = fmt.Fprintf(stdout, "(not all of this change is shown; `apply --all` leaves it out, `--path %s` takes it)\n", it.Path)
 		}
 	}
-	return 0, nil
+	return stdout.Flush() // the first error of any write above
 }
 
 func sandboxApply(in *install, args []string, stdout, stderr io.Writer) (int, error) {

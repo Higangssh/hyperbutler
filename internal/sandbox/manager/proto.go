@@ -18,15 +18,18 @@ import (
 // Op names a request.
 type Op string
 
-// The requests. OpTerm is the only one that goes on after its reply: the connection then
-// carries a terminal's ctl frames, unread here.
+// The requests. Two go on after their reply: OpTerm's connection then carries a terminal's
+// ctl frames, unread here, and OpDiff's waits for OpPrinted.
 const (
-	OpRun     Op = "run"
-	OpStart   Op = "start"
-	OpStop    Op = "stop"
-	OpRemove  Op = "rm"
-	OpList    Op = "ls"
-	OpDiff    Op = "diff"
+	OpRun    Op = "run"
+	OpStart  Op = "start"
+	OpStop   Op = "stop"
+	OpRemove Op = "rm"
+	OpList   Op = "ls"
+	OpDiff   Op = "diff"
+	// OpPrinted follows OpDiff's reply on the same connection, once the client has printed
+	// it: only then is it the review that OpApply writes.
+	OpPrinted Op = "printed"
 	OpApply   Op = "apply"
 	OpCommits Op = "commits"
 	OpAllow   Op = "allow"

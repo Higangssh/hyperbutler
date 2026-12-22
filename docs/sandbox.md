@@ -83,8 +83,9 @@ hyperbutler sandbox commits work       # the agent's commits, into branch sandbo
 ```
 
 `apply` writes exactly the bytes `diff` read; it does not ask the session again, so you must
-run `diff` first. `--all` takes only what `diff` showed whole: after `--stat`, or for a change
-too long to show, name the file with `--path`. What the review says:
+run `diff` first. A `diff` that was cancelled, or whose output could not be written, does not
+count. `--all` takes only what `diff` showed whole: after `--stat`, for a binary file, or for a
+change too long to show, name the file with `--path`. What the review says:
 
 - **RISK**: a change that can run code or point a tool at a server later: a `Makefile`, a
   CI workflow, a package manifest, editor tasks, a coding agent's settings file, a new

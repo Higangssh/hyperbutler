@@ -193,6 +193,9 @@ func (m *Manager) find(name string) (*sess, error) {
 }
 
 // Handle answers one request. progress is told what a long one is doing.
+//
+// Its caller has the reply in hand, so an OpDiff here is a review at once; Serve, whose
+// client may be gone, waits for OpPrinted.
 func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string)) (Reply, error) {
 	switch req.Op {
 	case OpPing:
@@ -222,7 +225,11 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 	case OpRemove:
 		return m.stop(ctx, s, req.Discard, true, progress)
 	case OpDiff:
-		return m.diff(ctx, s, req.StatOnly)
+		r, keep, err := m.diff(ctx, s, req.StatOnly)
+		if err != nil {
+			return Reply{}, err
+		}
+		return r, keep()
 	case OpApply:
 		return m.apply(s, req)
 	case OpCommits:
@@ -790,16 +797,19 @@ func hostFile(root *os.Root, p string) ([]byte, bool) {
 
 var kindNames = map[wire.Kind]string{wire.Added: "added", wire.Modified: "modified", wire.Deleted: "deleted"}
 
-func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (Reply, error) {
+// diff reads the session's changes for showing them. keep makes them the review; the caller
+// calls it once somebody has seen them.
+func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, keep func() error, _ error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	items, err := m.changesLocked(ctx, s)
 	if err != nil {
-		return Reply{}, err
+		return Reply{}, nil, err
 	}
+	vm := s.vm
 	root, err := os.OpenRoot(s.rec.Dir)
 	if err != nil {
-		return Reply{}, err
+		return Reply{}, nil, err
 	}
 	defer func() { _ = root.Close() }()
 	r := Reply{Items: make([]DiffItem, 0, len(items))}
@@ -823,7 +833,7 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (Reply, erro
 			if !statOnly && text < maxReviewText {
 				d.Text = td.Text
 				text += len(td.Text)
-				seen = !td.Cut
+				seen = !td.Cut && !td.Binary
 			}
 			d.Unshown = !seen
 		}
@@ -832,8 +842,15 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (Reply, erro
 		}
 		r.Items = append(r.Items, d)
 	}
-	s.items, s.shown, s.reviewed = items, shown, true
-	return r, nil
+	return r, func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.vm != vm {
+			return fmt.Errorf("%s stopped before its changes were printed; run diff again", s.rec.Name)
+		}
+		s.items, s.shown, s.reviewed = items, shown, true
+		return nil
+	}, nil
 }
 
 func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
@@ -1149,11 +1166,51 @@ func (m *Manager) Serve(ctx context.Context, c net.Conn) {
 		<-done
 		return
 	}
+	if req.Op == OpDiff {
+		m.serveDiff(ctx, &req, br, enc)
+		return
+	}
 	r, err := m.Handle(ctx, &req, func(p string) { _ = enc.Encode(Reply{Progress: p}) })
 	if err != nil {
 		r.Error = err.Error()
 	}
 	_ = enc.Encode(r)
+}
+
+// serveDiff answers an OpDiff. A client that leaves ends the reading, and what it did not
+// print is not kept as a review.
+func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader, enc *json.Encoder) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// The goroutine ends with the connection, which Serve closes.
+	printed := make(chan bool, 1)
+	go func() {
+		var next Request
+		line, err := readLine(br, maxRequest)
+		ok := err == nil && json.Unmarshal(line, &next) == nil && next.Op == OpPrinted
+		if !ok {
+			cancel()
+		}
+		printed <- ok
+	}()
+	s, err := m.find(req.Name)
+	if err != nil {
+		_ = enc.Encode(Reply{Error: err.Error()})
+		return
+	}
+	r, keep, err := m.diff(ctx, s, req.StatOnly)
+	if err != nil {
+		_ = enc.Encode(Reply{Error: err.Error()})
+		return
+	}
+	if err := enc.Encode(r); err != nil || !<-printed {
+		return
+	}
+	var done Reply
+	if err := keep(); err != nil {
+		done.Error = err.Error()
+	}
+	_ = enc.Encode(done)
 }
 
 const maxRequest = 8 << 20
