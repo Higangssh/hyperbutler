@@ -301,6 +301,29 @@ soak runs separately and its result goes here.
     needed the second check's extra trim. The heap profile at the end is 1.6 MiB smaller
     than at the end of the warm-up, with no new owner. **Accepted for v0.3.0**
     (2026-11-26).
+  - **24 h run for v0.4.0**, 2026-12-20 22:30 to 2026-12-21 22:30 KST, installed
+    v0.4.0-rc.2 (the engine through the broker service), started by a one-shot scheduled
+    task under a headless console, 1 h warm-up (23 h window), bind mounts and a published
+    port: 262334 docker commands, 0 failed. The soak tool reported **FAIL on `threads`**
+    (fitted growth +2.2 against an allowed 2.0); every other judged metric passed:
+    `private_bytes_adj` +0.13 MiB against 2.1 MiB, `heap_inuse` +0.19 MiB against
+    1.6 MiB, goroutines +0, handles +17.9 against 21.2, vmmem +6.7 MiB against 64 MiB,
+    vmwp, broker private bytes and broker handles flat.
+    - The count went from 29 to 30 at 5 h 28 min and to 31 at 14 h 29 min, and stayed
+      there. In the runs of v0.2.0 and v0.3.0-rc.1 it also settled at 31, but had got
+      there by 11 h 44 min and 4 h 34 min, so the fit saw less of a slope. The goroutines
+      blocked in a system call are the same seven at the end of the warm-up and of the run.
+      That fits the Go runtime keeping a thread it added when several calls blocked at
+      once, and does not prove it: nothing recorded who owned the two threads.
+    - Measured afterwards on the same build (2026-12-22, one 35 s run on an isolated
+      engine): 152 containers with a bind mount and a published port, in bursts of 1, 8
+      and 16 at a time. The engine had 21 threads idle, 24 one at a time, 25 at 8 and 28
+      at 16, and stayed at 28 through four more bursts of 16. The count follows the
+      highest concurrency so far, not the number of containers.
+    - **Not accepted; v0.4.0 waits for another 24 h run.** The next candidate also takes
+      the Docker 29.10 security fixes, a guest change that needs its own soak. The soak
+      now records how many threads the Go runtime owns (`go_threads`) and the
+      thread-creation profile, to settle the question.
 - [ ] The 45 MB working set seen under the soak workload is profiled and explained
   (ADR 0003, Consequences) before any memory budget is claimed.
 - [x] `go test -race ./...` and the goleak meta-test pass on Windows and Linux (CI).
