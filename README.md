@@ -31,10 +31,10 @@ and lets the stock `docker` CLI and Docker Compose talk to it. No WSL, no Docker
 > sleep test; [status](docs/status.md) and the [release checklist](docs/release.md) list
 > them. Early software: try it, report what breaks.
 >
-> **[v0.4.0-rc.2](https://github.com/Higangssh/hyperbutler/releases/tag/v0.4.0-rc.2)**, a
-> pre-release, adds [managed policy for IT departments](docs/policy.md) (a registry
-> allow-list enforced inside the VM, among others), a Japanese window and a runc with
-> security fixes. v0.4.0 follows once it has passed its own 24-hour soak.
+> **[v0.4.0-rc.3](https://github.com/Higangssh/hyperbutler/releases/tag/v0.4.0-rc.3)**, a
+> pre-release, has the security fixes of Docker Engine 29.10.2 and adds [managed policy for
+> IT departments](docs/policy.md) (a registry allow-list enforced inside the VM, among
+> others) and a Japanese window. v0.4.0 follows once it has passed its own 24-hour soak.
 
 ## Highlights
 
@@ -64,8 +64,8 @@ script, one engine at a time ([method and raw data](docs/compare-docker-desktop.
 | | hyperbutler | Docker Desktop 4.97 (WSL 2) |
 |---|---|---|
 | Needs WSL | **no** | yes |
-| Download | **145 MB** (v0.3.0; v0.4.0-rc.2: 148 MB) | 592 MB (+351 MB WSL) |
-| Installed size | **271 MB** (v0.4.0-rc.2, without the sandbox image) | about 6.7 GB |
+| Download | **145 MB** (v0.3.0; v0.4.0-rc.3: 149 MB) | 592 MB (+351 MB WSL) |
+| Installed size | **273 MB** (v0.4.0-rc.3, without the sandbox image) | about 6.7 GB |
 | Start until a container runs | **2.5 s** | 5.6 s |
 | Idle memory, VM running | **319 MiB** (with the broker service, v0.1.0-rc.1) | 1.7–2.7 GB |
 | Disk 5 min after deleting ~5 GB of images | **1.5 GiB**, given back automatically | 6.8 GiB, kept |
