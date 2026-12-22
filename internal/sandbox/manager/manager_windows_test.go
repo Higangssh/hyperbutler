@@ -281,6 +281,34 @@ func TestApplyWritesWhatWasReviewed(t *testing.T) {
 	}
 }
 
+// TestRefusedStopIsNoReview: stop and rm read the changes to decide whether they may remove
+// them, but show nothing of their content, so apply must not write what they read.
+func TestRefusedStopIsNoReview(t *testing.T) {
+	for _, op := range []Op{OpStop, OpRemove} {
+		t.Run(string(op), func(t *testing.T) {
+			r := newRig(t)
+			n := r.run("")
+			r.guest(n, "a.txt", "never shown\n")
+			if _, err := r.do(Request{Op: op, Name: n}); err == nil {
+				t.Fatal("removed a session with changes nobody applied")
+			}
+			if _, err := r.do(Request{Op: OpApply, Name: n, Paths: []string{"a.txt"}}); err == nil {
+				t.Fatal("apply took a refused " + string(op) + " for a review")
+			}
+			r.guest(n, "a.txt", "reviewed\n")
+			r.must(Request{Op: OpDiff, Name: n})
+			r.guest(n, "a.txt", "swapped after the review\n")
+			if _, err := r.do(Request{Op: op, Name: n}); err == nil {
+				t.Fatal("removed a session with changes nobody applied")
+			}
+			r.must(Request{Op: OpApply, Name: n, All: true})
+			if got := r.read("a.txt"); got != "reviewed\n" {
+				t.Fatalf("wrote %q", got)
+			}
+		})
+	}
+}
+
 func TestApplyNeedsAReview(t *testing.T) {
 	r := newRig(t)
 	n := r.run("work")

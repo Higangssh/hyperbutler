@@ -109,7 +109,7 @@ type sess struct {
 	vm     VM
 	policy *egress.Policy
 	sent   map[string]copyin.Copied
-	// items is the last review: what apply writes, and nothing else ever is. shown names
+	// items is what the last diff read: what apply writes, and nothing else ever is. shown names
 	// the ones a diff showed whole, which is what --all may take.
 	items    []session.Item
 	shown    map[string]bool
@@ -640,7 +640,7 @@ func (m *Manager) stop(ctx context.Context, s *sess, discard, remove bool, progr
 		if s.vm == nil {
 			return Reply{}, fmt.Errorf("%s is stopped, so its changes cannot be listed; `hyperbutler sandbox start %s` runs it, --discard removes it with whatever it holds", s.rec.Name, s.rec.Name)
 		}
-		items, err := m.reviewLocked(ctx, s)
+		items, err := m.changesLocked(ctx, s)
 		if err != nil {
 			return Reply{}, fmt.Errorf("list the session's changes: %w; --discard removes it anyway", err)
 		}
@@ -740,10 +740,11 @@ func askShutdown(ctx context.Context, vm VM) error {
 	return err
 }
 
-// reviewLocked reads the session's changes once and keeps them as the review: what apply
-// writes. A change this computer's file already matches is left out: it was applied, or
-// the user made the same edit. The caller holds s.mu.
-func (m *Manager) reviewLocked(ctx context.Context, s *sess) ([]session.Item, error) {
+// changesLocked reads the session's changes once. It keeps nothing: only diff, which shows
+// them, makes them the review that apply writes. A change this computer's file already
+// matches is left out: it was applied, or the user made the same edit. The caller holds
+// s.mu.
+func (m *Manager) changesLocked(ctx context.Context, s *sess) ([]session.Item, error) {
 	if s.vm == nil {
 		return nil, fmt.Errorf("%s is stopped; `hyperbutler sandbox start %s` runs it", s.rec.Name, s.rec.Name)
 	}
@@ -753,7 +754,6 @@ func (m *Manager) reviewLocked(ctx context.Context, s *sess) ([]session.Item, er
 	if err != nil {
 		return nil, err
 	}
-	s.shown = nil
 	root, err := os.OpenRoot(s.rec.Dir)
 	if err != nil {
 		return nil, err
@@ -772,8 +772,6 @@ func (m *Manager) reviewLocked(ctx context.Context, s *sess) ([]session.Item, er
 		}
 		kept = append(kept, it)
 	}
-	s.items = kept
-	s.reviewed = true
 	return kept, nil
 }
 
@@ -795,7 +793,7 @@ var kindNames = map[wire.Kind]string{wire.Added: "added", wire.Modified: "modifi
 func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (Reply, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	items, err := m.reviewLocked(ctx, s)
+	items, err := m.changesLocked(ctx, s)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -834,7 +832,7 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (Reply, erro
 		}
 		r.Items = append(r.Items, d)
 	}
-	s.shown = shown
+	s.items, s.shown, s.reviewed = items, shown, true
 	return r, nil
 }
 
