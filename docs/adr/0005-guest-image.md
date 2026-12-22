@@ -725,12 +725,14 @@ containerd and an old branch still fail. The pin goes back to v3.24 when v3.24 h
 or later. The bundled docker CLI moves to 29.10.2 with it (it has the junction fix for
 CVE-2026-115540 too), and linux-virt to 6.18.70-r0.
 
-Checked on 2026-12-22 on the reference machine, in containers on hyperbutler itself: all 13
+Checked on 2026-12-22 on the reference machine, in containers on hyperbutler itself: all 15
 cases of `test-engine-nonpie.sh`; two rebuilds from scratch gave the same tar (SHA-256
 `6e461ef7...`); a strict `build.ps1` image booted (developer mode) with dockerd 29.10.2 on
 6.18.70 and passed `bench/compat` (62/62), `bench/compose` and `bench/compat-tools` (7
 passed, Java and .NET skipped: not installed). The suites used the installed docker CLI,
-29.9.3. The CI rebuild and a soak on this image are still to come.
+29.9.3. dockerd still reports MinAPIVersion 1.40 and lists the 8 GiB build cache rule
+(ADR 0011). A sandbox image built on the same kernel ran a session with network, `diff` and
+`apply`. The CI rebuild and a soak on this image are still to come.
 
 ### Measurements
 
