@@ -270,7 +270,7 @@ func TestTaskStarted(t *testing.T) {
 			return later
 		}
 		if req.Op == manager.OpTaskRun {
-			r.Session = &manager.Info{Name: "fix", Dir: dir, Running: true, Kept: true, Mode: "dev", MemoryMB: 2048, Created: taskBegan}
+			r.Session = &manager.Info{Name: "fix", Dir: dir, Running: true, Kept: true, Mode: "dev", MemoryMB: 2048, Created: taskBegan, Task: r.Task}
 			r.Files, r.Bytes, r.Skipped = 3, 4096, []manager.Skipped{{Path: ".env", Reason: "named like a secret"}}
 		}
 		return &r
@@ -331,6 +331,9 @@ func TestTaskStarted(t *testing.T) {
 				}
 				if cmd[0] == "run" && (doc.Session.Name != "fix" || !doc.Session.Kept || doc.Files != 3 || len(doc.Skipped) != 1 || doc.Skipped[0].Path != ".env") {
 					t.Fatalf("%s", out)
+				}
+				if doc.Session.Task != nil { // the one document that has it next to the session
+					t.Fatalf("the task is there twice: %s", out)
 				}
 			})
 		}

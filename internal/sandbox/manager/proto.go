@@ -30,9 +30,10 @@ const (
 	OpList   Op = "ls"
 	OpDiff   Op = "diff"
 	// OpPrinted follows OpDiff's reply on the same connection, once the client has printed
-	// it: only then is it a review that can be applied. Review is that reply's ID, which a
-	// client that did not wait for the reply cannot name. `diff --json` sends it before it
-	// prints: its document ends with the ID, which nobody has who did not get the rest.
+	// it: only then is it a review that can be applied. Review is that reply's ID. A
+	// client that did not wait for the reply cannot name it, unless it has read the same
+	// changes before. `diff --json` sends it before it prints: its document ends with the ID,
+	// which nobody has who did not get the rest.
 	OpPrinted Op = "printed"
 	// OpApply writes from the last review that was printed to a console.
 	OpApply Op = "apply"
@@ -267,6 +268,7 @@ const (
 	ReasonNotShown    Reason = "not-shown"       // --all leaves it out: DiffItem.Unshown
 	ReasonNotInReview Reason = "not-in-review"   // no such path
 	ReasonConflict    Reason = "conflict"        // the file changed on this computer since the copy
+	ReasonCollision   Reason = "collision"       // Windows takes its name for another file's
 	ReasonFailed      Reason = "failed"          // it could not be written
 )
 

@@ -387,7 +387,9 @@ ls|start|stop|rm|diff|apply|commits|allow|blocked` take `--json`.
 Every document is one object with `"schema": 1`. Within a schema version fields are only added;
 removing or renaming one means a new version. A document is UTF-8, and characters that do not
 print are `\u` escapes in it. (Windows PowerShell reads a program's output in the console's code
-page: set `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first.)
+page: set `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first. Its `>` saves UTF-16 also then,
+and its `Set-Content -Encoding utf8` puts a byte order mark first. To save a document as it is, use
+`cmd /c "hyperbutler ... --json > file.json"`.)
 `cmd/hyperbutler/schema_test.go` pins every field name, so a change fails the tests.
 
 - `version`: `schema`, `version`, `goVersion`, `os`, `arch`, `imagePinned`, and `revision`,
@@ -505,7 +507,8 @@ page: set `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first.)
   anything.
 - `sandbox run --detach` (added 2026-12-22): `schema`, `session` (`name`, `dir`, `running`,
   `kept`, `mode`, `memoryMB`, `created`), `files` and `bytes` (what was copied), `skipped` (what
-  was left out: `path`, `reason`) and `task`, as above. When the command exits with 4, because the
+  was left out: `path`, `reason`) and `task`, as above. The other documents have the task in
+  `session`; this one has it only next to it. When the command exits with 4, because the
   session did not take the task, it and `task start` still print the document.
 - The other `sandbox` commands (added 2026-12-22, REQ-SBX-014). Each document but that of `ls` has
   `session`, with the fields above and `task`, the session's newest task, if it has one. An error
@@ -539,7 +542,8 @@ page: set `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first.)
     | `already-applied` | it was named, and it is done |
     | `refused` | it can never be applied |
     | `not-in-review` | the review has no such path |
-    | `failed` | it could not be written |
+    | `collision` | Windows takes its name for another one: another change, or a file or folder on this computer, has it in other letter case, as a short name or as a link. The same request fails again. Of two changes, name one with `--path`; or rename your own file |
+    | `failed` | it could not be written, for example because a program has the file open |
   - `sandbox commits`: `schema`, `session`, `commits` (`commit`, the whole ID, and `subject`,
     escaped; the newest 20 that the project's HEAD does not have), `more` (there are others, or
     git could not list them) and, if something was fetched, `branch` and `commit`, where the

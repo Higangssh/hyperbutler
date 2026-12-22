@@ -391,3 +391,43 @@ func TestSandboxJSONWithTheRealManager(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestDocsSaveJSONAsItIs: the > of Windows PowerShell saves a program's output as UTF-16, which
+// JSON readers refuse, so no example has it on a document.
+func TestDocsSaveJSONAsItIs(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "docs", "*.md"))
+	if err != nil || len(files) == 0 {
+		t.Fatal(err, len(files))
+	}
+	for _, file := range append(files, filepath.Join("..", "..", "README.md")) {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, block := range strings.Split(string(b), "```") {
+			if i%2 == 0 || !strings.HasPrefix(block, "powershell\n") {
+				continue
+			}
+			for _, line := range strings.Split(block, "\n") {
+				if _, after, ok := strings.Cut(line, "--json"); ok && strings.Contains(after, ">") && !strings.HasPrefix(line, `cmd /c "`) {
+					t.Errorf("%s: %s", filepath.Base(file), line)
+				}
+			}
+		}
+	}
+}
+
+// TestDocsHaveEachReason: scripts match on these words.
+func TestDocsHaveEachReason(t *testing.T) {
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "research", "settings.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, _ := strings.Cut(string(doc), "| `reason` | Meaning |")
+	table, _, _ = strings.Cut(table, "`sandbox commits`")
+	for _, r := range []string{"refused", "already-applied", "stale", "risk", "not-shown", "not-in-review", "conflict", "collision", "failed"} {
+		if !strings.Contains(table, "`"+r+"`") {
+			t.Errorf("no %s", r)
+		}
+	}
+}

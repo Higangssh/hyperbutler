@@ -1252,6 +1252,8 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 			written[o.Path] = true
 		case errors.Is(o.Err, apply.ErrConflict):
 			out.Error, out.Reason = review.Shorten(o.Err.Error(), 400), ReasonConflict
+		case errors.Is(o.Err, apply.ErrCollision), errors.Is(o.Err, apply.ErrName):
+			out.Error, out.Reason = review.Shorten(o.Err.Error(), 400), ReasonCollision
 		default:
 			out.Error, out.Reason = review.Shorten(o.Err.Error(), 400), ReasonFailed
 		}
@@ -1622,11 +1624,16 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 		return
 	}
 	var done Reply
-	if a.review != r.Review {
-		// It said so before it had the reply, or it is older than this manager.
-		done.Error = "nothing was kept for apply: what was printed was not named by its review ID; run this hyperbutler's own `sandbox diff`"
-	} else if err := keep(a.console); err != nil {
-		done.Error = err.Error()
+	switch {
+	case a.review == "":
+		// v0.4.0-rc.3 and older do not name it. Or it said so before it had the reply.
+		done.Error = "nothing was kept for apply: this hyperbutler.exe is older than the running sandbox manager and did not say which review it printed; run `hyperbutler sandbox diff " + req.Name + "` again with the newer hyperbutler.exe"
+	case a.review != r.Review:
+		done.Error = "nothing was kept for apply: what was printed is another review than the one that was read; run `hyperbutler sandbox diff " + req.Name + "` again"
+	default:
+		if err := keep(a.console); err != nil {
+			done.Error = err.Error()
+		}
 	}
 	_ = enc.Encode(done)
 }

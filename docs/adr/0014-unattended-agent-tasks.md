@@ -472,8 +472,9 @@ Decided while building it (2026-12-22). The fields are in
 [settings.md](../research/settings.md#--json-req-ux-008).
 
 - **Every document says which session it is about,** with the same `session` object as `run
-  --detach` has. It now also has the newest task. So a program that applies sees which folder it
-  wrote to, and one that reads an empty `blocked` sees whether the mode was `open`.
+  --detach` has. It now also has the newest task, except in the document of `run --detach`, which
+  has the task next to the session. So a program that applies sees which folder it wrote to, and
+  one that reads an empty `blocked` sees whether the mode was `open`.
 - **The ID ends the `diff` document,** and the manager keeps the review before the document is
   printed; a printed `diff` does it the other way round. A program that has the ID can use it at
   once, and one that got only a part of the changes has no ID. If the manager does not keep the

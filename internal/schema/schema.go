@@ -293,8 +293,8 @@ type SandboxApply struct {
 }
 
 // SandboxApplied is what became of one change. If it was not Applied, Reason is refused,
-// already-applied, stale, risk, not-shown, not-in-review, conflict or failed, and Error says it
-// in words.
+// already-applied, stale, risk, not-shown, not-in-review, conflict, collision or failed, and
+// Error says it in words.
 type SandboxApplied struct {
 	Path    string `json:"path"` // as in the diff, or as --path had it
 	Applied bool   `json:"applied"`

@@ -4,6 +4,7 @@ package manager
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -509,31 +511,69 @@ func TestUnprintedDiffIsNoReview(t *testing.T) {
 // something else, has printed nothing.
 func TestPrintedMustFollowTheReply(t *testing.T) {
 	t.Run("early, but read late", func(t *testing.T) {
-		// A slow manager can read it after its own reply, as if it had followed.
+		// A slow manager reads the end of it after its own reply, as if it had followed.
 		r := newRig(t)
 		n := r.run("work")
 		r.guest(n, "a.txt", "x\n")
 		a, b := net.Pipe()
 		go r.m.Serve(context.Background(), b)
 		defer func() { _ = a.Close() }()
-		enc, dec := json.NewEncoder(a), json.NewDecoder(a)
-		var rep Reply
-		for _, op := range []Op{OpDiff, OpPrinted} {
-			if err := enc.Encode(Request{Op: op, Name: n, Console: true}); err != nil {
-				t.Fatal(err)
-			}
-			rep = Reply{}
-			if err := dec.Decode(&rep); err != nil {
-				t.Fatal(err)
-			}
+		var both bytes.Buffer
+		enc := json.NewEncoder(&both)
+		_ = enc.Encode(Request{Op: OpDiff, Name: n, Console: true})
+		_ = enc.Encode(Request{Op: OpPrinted, Name: n, Console: true})
+		early := both.Bytes()
+		if _, err := a.Write(early[:len(early)-1]); err != nil {
+			t.Fatal(err)
 		}
-		if rep.Error == "" {
-			t.Error("a diff that nobody named was kept")
+		// Its first byte is here: the manager has decided to reply.
+		first := make([]byte, 1)
+		if _, err := io.ReadFull(a, first); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Write(early[len(early)-1:]); err != nil {
+			t.Fatal(err)
+		}
+		dec := json.NewDecoder(io.MultiReader(bytes.NewReader(first), a))
+		var rep, done Reply
+		if err := dec.Decode(&rep); err != nil || rep.Error != "" || rep.Review == "" {
+			t.Fatalf("%v %+v", err, rep)
+		}
+		if err := dec.Decode(&done); err != nil || done.Error == "" {
+			t.Errorf("a diff that was printed before it was there was kept: %v", err)
 		}
 		if _, err := r.do(Request{Op: OpApply, Name: n, All: true}); err == nil {
 			t.Fatal("apply took it for a review")
 		}
 	})
+	// v0.4.0-rc.3 names none. Its user reads the manager's words.
+	for id, says := range map[string]string{"": "is older than the running sandbox manager", "3f9a": "is another review"} {
+		t.Run("names "+strconv.Quote(id), func(t *testing.T) {
+			r := newRig(t)
+			n := r.run("work")
+			r.guest(n, "a.txt", "x\n")
+			a, b := net.Pipe()
+			go r.m.Serve(context.Background(), b)
+			defer func() { _ = a.Close() }()
+			enc, dec := json.NewEncoder(a), json.NewDecoder(a)
+			var rep Reply
+			for _, req := range []Request{{Op: OpDiff, Name: n}, {Op: OpPrinted, Name: n, Console: true, Review: id}} {
+				if err := enc.Encode(req); err != nil {
+					t.Fatal(err)
+				}
+				rep = Reply{}
+				if err := dec.Decode(&rep); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !strings.Contains(rep.Error, says) || !strings.Contains(rep.Error, "`hyperbutler sandbox diff work`") {
+				t.Errorf("%q", rep.Error)
+			}
+			if _, err := r.do(Request{Op: OpApply, Name: n, All: true}); err == nil {
+				t.Fatal("apply took it for a review")
+			}
+		})
+	}
 	for name, lines := range map[string][]Op{"early": {OpDiff, OpPrinted}, "another request": {OpDiff, OpPing}} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)

@@ -223,9 +223,12 @@ every change and, at its end, the ID. It never changes what your own plain `appl
 you run it in a console. `apply --json` takes only a review that is named:
 
 ```powershell
-hyperbutler sandbox diff work --json > changes.json
+cmd /c "hyperbutler sandbox diff work --json > changes.json"
 hyperbutler sandbox apply work --review 3f9a... --path src/app.js --json
 ```
+
+`cmd` saves the document as it is, in UTF-8. The `>` of Windows PowerShell would save it as UTF-16,
+which many programs do not read as JSON.
 
 If a change could not be applied, the exit code is 1 and the document still says what became of
 each. An ID proves that the changes were read out, not that anybody judged them: what is said

@@ -110,6 +110,38 @@ func TestOutcomeReasons(t *testing.T) {
 	}
 }
 
+// TestCollisionIsNoFailedWrite: names that Windows takes for one have their own reason, since
+// another try does not help.
+func TestCollisionIsNoFailedWrite(t *testing.T) {
+	r := newRig(t)
+	r.write("case.txt", "old\n")
+	n := r.run("work")
+	// The session changes the case of a name and the text: a change to each of two names.
+	dir := r.vm(n).dir
+	if err := os.Rename(filepath.Join(dir, "case.txt"), filepath.Join(dir, "Case.txt")); err != nil {
+		t.Fatal(err)
+	}
+	r.guest(n, "Case.txt", "new\n")
+	// Meanwhile somebody here makes a file that differs from the session's in case.
+	r.guest(n, "here.txt", "theirs\n")
+	r.write("Here.txt", "mine\n")
+	id := r.diff(n, false, false)
+	want := map[string]Reason{"case.txt": ReasonCollision, "Case.txt": ReasonCollision, "here.txt": ReasonCollision}
+	for _, req := range []Request{{All: true}, {Paths: []string{"case.txt", "Case.txt", "here.txt"}}} {
+		req.Op, req.Name, req.Review = OpApplyReview, n, id
+		got := map[string]Reason{}
+		for _, o := range r.must(req).Outcomes {
+			got[o.Named] = o.Reason
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	}
+	if a, b := r.read("case.txt"), r.read("Here.txt"); a != "old\n" || b != "mine\n" {
+		t.Errorf("wrote %q and %q", a, b)
+	}
+}
+
 // TestNeedsANewerManager: a client that needs more than the manager says does not ask it.
 func TestNeedsANewerManager(t *testing.T) {
 	mine, theirs := net.Pipe()
