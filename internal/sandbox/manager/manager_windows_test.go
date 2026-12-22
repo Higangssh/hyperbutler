@@ -50,6 +50,7 @@ type fakeVM struct {
 	// answer nothing at all. hung makes sbxd take connections and say nothing, on those it has
 	// too: its tests print nothing meanwhile.
 	deaf, down, hung, released bool
+	closed                     bool // by Close: nobody connects any more
 	// lag is how long sbxd takes to answer a new connection.
 	lag time.Duration
 }
@@ -57,8 +58,14 @@ type fakeVM struct {
 func (v *fakeVM) Dialer(port uint32, wait time.Duration) transport.Dialer {
 	return transport.DialerFunc(func(ctx context.Context) (net.Conn, error) {
 		v.mu.Lock()
-		down := v.down
+		down, closed := v.down, v.closed
+		if !down && !closed {
+			v.wg.Add(1) // under the lock: Close waits for no later one
+		}
 		v.mu.Unlock()
+		if closed {
+			return nil, net.ErrClosed
+		}
 		if down {
 			ctx, cancel := context.WithTimeout(ctx, wait)
 			defer cancel()
@@ -66,7 +73,6 @@ func (v *fakeVM) Dialer(port uint32, wait time.Duration) transport.Dialer {
 			return nil, ctx.Err()
 		}
 		a, b := net.Pipe()
-		v.wg.Add(1)
 		go func() {
 			defer v.wg.Done()
 			served := make(chan struct{})
@@ -162,6 +168,9 @@ func (v *fakeVM) Close() error {
 		v.mu.Unlock()
 		close(v.gone)
 	})
+	v.mu.Lock()
+	v.closed = true
+	v.mu.Unlock()
 	v.wg.Wait()
 	return nil
 }

@@ -320,9 +320,10 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
   stays, with the user's other terminals. The manager runs the stop script. If it found nothing,
   the task is `exited` with code -1. If it ended something, in this run or an earlier one, the
   task is `interrupted`, with `terminal-lost`. If the script cannot run or something survives it,
-  the manager tries again, but not while a `sandbox stop` is at work. After two awake minutes it
-  ends the VM as for the limit. That is `terminal-lost` too: the guest answered, so `unreachable`
-  would be false.
+  the manager tries again, but not while a `sandbox stop` is at work. A run for `task stop` counts
+  as well: if it left nothing, the task is `stopped`. Two awake minutes after the guest said that
+  it does not know the terminal, the manager ends the VM as for the limit. That is `terminal-lost`
+  too: the guest answered, so `unreachable` would be false.
   - The connection can break before the session said anything, and the script then finds nothing.
     The request may not have arrived, or a short command has run and its answer was lost. This is
     `exited` with -1 and a `detail`, and `run` and `start` return 1. It is not `not-started`: that
@@ -335,9 +336,9 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
   minutes run from the first question without one. The first question comes at most a minute after
   the last output, so the network of a guest that froze is cut, and the end of its VM begun, within
   about three minutes. An earlier version that asked once a minute took 4m05s in a real VM.
-- A late answer is an answer. A guest that is short of memory can take long, so a question, and the
-  request to attach again, stay open for the two minutes. The manager still asks the next question
-  after 30 s, in case the connection of the last one is dead.
+- A late answer is an answer. A guest that is short of memory can take long, so a question, the
+  request to attach again and the stop script stay open for the two minutes. The manager still
+  asks the next question after 30 s, in case the connection of the last one is dead.
 - A full host disk does not stop the task. What could not be written counts as dropped.
 - When the task has ended, the manager waits until the queue is on disk. If its own time is up
   first, at a sign-out for example, it goes on for up to 2 s, as long as no write fails. Only what
@@ -444,7 +445,7 @@ In the private `sandbox` folder, next to the session's record:
     the clock; a broker that is silent for two minutes at the limit, with a second session
     running; no power request with limit 0;
   - a program that ends, a limit that passes, a lost terminal and a `task stop` during a `sandbox
-    stop` that fails; a guest that answers after 15 s, after 110 s and never;
+    stop` that fails; a guest that answers after 15 s, 40 s, 110 s and never;
   - a new manager after a kill; an old manager's `ping`; `quit-if-idle` during a slow boot; a
     manager in a job; the policy set while a session runs; a second task refused;
   - no variable value in any file, and no token-shaped argument in any file or output; nothing left

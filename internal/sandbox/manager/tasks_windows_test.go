@@ -351,6 +351,18 @@ func TestLostTerminal(t *testing.T) {
 			}
 		})
 	})
+	t.Run("the limit passes meanwhile", func(t *testing.T) {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n := r.run("work")
+			r.h.stopper = func(*fakeVM) int32 { return task.StopLeft }
+			began := time.Now()
+			r.startLimit(n, time.Minute, untilKilled)
+			v := r.vm(n)
+			v.set(func(v *fakeVM) { v.deaf = true })
+			v.terminals.forget("task-1")
+			limited(t, r, n, v, time.Minute, began)
+		})
+	})
 	t.Run("the stop script needs two runs", func(t *testing.T) {
 		taskTest(t, func(t *testing.T, r *rig) {
 			n := r.run("work")
@@ -463,6 +475,89 @@ func TestTaskStopDuringAFailingStop(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestTaskStopEndsWhatWasLeft: a program that `task stop` ended does not "still run" because
+// the task's connection cannot tell.
+func TestTaskStopEndsWhatWasLeft(t *testing.T) {
+	// leaves makes the stop script end nothing until the returned value is false.
+	leaves := func(r *rig) *atomic.Bool {
+		var left atomic.Bool
+		left.Store(true)
+		r.h.stopper = func(v *fakeVM) int32 {
+			if left.Load() {
+				return task.StopLeft
+			}
+			return stopScript(v)
+		}
+		return &left
+	}
+	ran := func(t *testing.T, end *task.Record, want int64) {
+		t.Helper()
+		if end.RanSeconds < want-2 || end.RanSeconds > want+2 || end.Detail != "" || end.ExitCode != nil {
+			t.Fatalf("%+v", end)
+		}
+	}
+	t.Run("its terminal is lost during a failing stop", func(t *testing.T) {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n := r.run("work")
+			left := leaves(r)
+			r.start(n, untilKilled)
+			failed := r.failingStop(n)
+			v := r.vm(n)
+			v.terminals.forget("task-1")
+			time.Sleep(10 * time.Second)
+			left.Store(false)
+			began := time.Now()
+			now := r.must(Request{Op: OpTaskStop, Name: n}).Task
+			if is(t, now, task.Running, ""); !strings.Contains(now.Detail, "the program has ended") || time.Since(began) >= stopWait {
+				t.Fatalf("after %s: %+v", time.Since(began), now)
+			}
+			if err := <-failed; err == nil {
+				t.Fatal("stopped")
+			}
+			synctest.Wait()
+			end := r.task(n)
+			is(t, end, task.Stopped, "")
+			ran(t, end, 10)
+			if got := len(v.seen().started); got != 3 || !r.running(n) {
+				t.Fatalf("%d terminals started, running %v", got, r.running(n))
+			}
+		})
+	})
+	t.Run("its terminal is lost", func(t *testing.T) {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n := r.run("work")
+			left := leaves(r)
+			r.start(n, untilKilled)
+			v := r.vm(n)
+			v.terminals.forget("task-1")
+			time.Sleep(40 * time.Second) // the next try is more than stopWait away
+			left.Store(false)
+			before := len(v.seen().started)
+			end := r.must(Request{Op: OpTaskStop, Name: n}).Task
+			is(t, end, task.Stopped, "")
+			ran(t, end, 40)
+			time.Sleep(time.Minute)
+			if got := len(v.seen().started); got != before+1 || !r.running(n) {
+				t.Fatalf("%d terminals started after %d, running %v", got, before, r.running(n))
+			}
+		})
+	})
+	t.Run("its connection is broken", func(t *testing.T) {
+		taskTest(t, func(t *testing.T, r *rig) {
+			n := r.run("work")
+			r.start(n, untilKilled)
+			v := r.vm(n)
+			v.set(func(v *fakeVM) { v.down = true })
+			v.terminals.get("task-1").drop()
+			time.Sleep(82 * time.Second) // the next try is more than stopWait away
+			v.set(func(v *fakeVM) { v.down = false })
+			end := r.must(Request{Op: OpTaskStop, Name: n}).Task
+			is(t, end, task.Stopped, "")
+			ran(t, end, 82)
+		})
+	})
 }
 
 func TestTaskStop(t *testing.T) {
@@ -914,12 +1009,13 @@ func TestHungGuest(t *testing.T) {
 }
 
 // TestSlowGuest: a guest that takes long to answer does answer, whether it is asked about a
-// quiet task or for the terminal of a broken connection. One that takes for ever is ended
-// within about three minutes, also if it froze right after the task had printed.
+// quiet task, for the terminal of a broken connection, or to end what is left of a task whose
+// terminal it lost. One that takes for ever is ended within about three minutes, also if it
+// froze right after the task had printed.
 func TestSlowGuest(t *testing.T) {
-	for _, drop := range []bool{false, true} {
-		for _, lag := range []time.Duration{15 * time.Second, 110 * time.Second, 1000 * time.Hour} {
-			t.Run(fmt.Sprintf("%s, dropped %v", lag, drop), func(t *testing.T) {
+	for _, terminal := range []string{"kept", "dropped", "lost"} {
+		for _, lag := range []time.Duration{15 * time.Second, 40 * time.Second, 110 * time.Second, 1000 * time.Hour} {
+			t.Run(fmt.Sprintf("%s, %s", lag, terminal), func(t *testing.T) {
 				taskTest(t, func(t *testing.T, r *rig) {
 					n := r.run("work")
 					r.start(n, func(p *fakeProcess) int32 {
@@ -931,11 +1027,21 @@ func TestSlowGuest(t *testing.T) {
 					v := r.vm(n)
 					time.Sleep(5*time.Minute + 2*time.Second)
 					v.set(func(v *fakeVM) { v.lag = lag })
-					if drop {
+					switch terminal {
+					case "dropped":
 						v.terminals.get("task-1").drop()
+					case "lost":
+						v.terminals.forget("task-1")
 					}
 					began := time.Now()
 					end := r.wait(n)
+					if lag < silentLimit && terminal == "lost" {
+						is(t, end, task.Interrupted, task.TerminalLost)
+						if v := v.seen(); !v.cut.IsZero() || len(v.started) != 2 || v.open != 0 || !r.running(n) {
+							t.Fatalf("cut %s, %d terminals started, %d open, running %v", v.cut, len(v.started), v.open, r.running(n))
+						}
+						return
+					}
 					if lag < silentLimit {
 						if is(t, end, task.Exited, ""); *end.ExitCode != 0 || end.OutputBytes != 1 || !r.running(n) {
 							t.Fatalf("%+v", end)
@@ -944,7 +1050,7 @@ func TestSlowGuest(t *testing.T) {
 					}
 					is(t, end, task.Interrupted, task.Unreachable)
 					most := silentLimit + 5*time.Second
-					if !drop {
+					if terminal == "kept" {
 						most += 2 * probeEvery
 					}
 					if d := v.seen().cut.Sub(began); d < silentLimit-time.Second || d > most || r.running(n) {
