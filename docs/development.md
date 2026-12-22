@@ -86,9 +86,9 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...   # version pinned in ci.y
 - `go vet ./...` and a `gofmt -l` check, plus `go vet` cross-compiled for windows/arm64,
   linux/amd64 and linux/arm64
 - `go test -race ./...`
-- fuzz smoke: every `Fuzz*` target for 10 seconds (`scripts/ci/fuzz-all.ps1`).
-  `fuzz-weekly.yml` runs each for 1 minute once a week. Crashing inputs are uploaded as the
-  `fuzz-crashers` artifact.
+- fuzz smoke: every `Fuzz*` target for 10 seconds (`scripts/ci/fuzz-all.ps1`),
+  in three jobs that share the targets. `fuzz-weekly.yml` runs each for 1 minute once a week.
+  Crashing inputs are uploaded as a `fuzz-crashers` artifact.
 - `golangci-lint` with the v2 config in `.golangci.yml`, including its formatter check
 - `govulncheck ./...`
 - on `ubuntu-latest`: `go test -race ./guest/...` for the Linux-only guest packages

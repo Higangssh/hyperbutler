@@ -33,8 +33,8 @@ jobs:
   fuzz:
     name: fuzz (${{ inputs.fuzztime || '1m' }} per target)
     runs-on: windows-latest
-    # 88 targets at 1 m is about 90 minutes with the builds.
-    timeout-minutes: 150
+    # 117 targets at 1 m is about 130 minutes with the builds.
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
