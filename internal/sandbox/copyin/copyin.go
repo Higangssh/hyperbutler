@@ -204,6 +204,7 @@ func list(dir, git string) ([]string, []Skipped, bool, error) {
 func gitFiles(dir, git string) ([]string, error) {
 	cmd := exec.Command(git, "-c", "core.fsmonitor=false", "-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate") //nolint:gosec // G204: git (from PATH or the caller) with fixed arguments
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	NoWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		var ee *exec.ExitError
