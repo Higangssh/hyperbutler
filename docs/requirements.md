@@ -220,7 +220,8 @@ Status on the reference machine (2026-10-31, `hyperbutler-dev` with the user-mod
 
 The sandbox's requirements are kept with the threats they answer: REQ-SBX-001 to 010 in
 [ADR 0009](adr/0009-agent-sandbox.md), REQ-SBX-011 to 017 (tasks nobody watches) in
-[ADR 0014](adr/0014-unattended-agent-tasks.md).
+[ADR 0014](adr/0014-unattended-agent-tasks.md), REQ-SBX-018 to 025 (credentials that stay on the
+host, proposed) in [ADR 0015](adr/0015-sandbox-credentials.md).
 
 ## Managed policy
 

@@ -532,8 +532,8 @@ takes an attacker's key, and with it an upload to the attacker's account. That h
 too, which ADR 0009 calls the real defence. A person who starts the agent chooses its command. An
 MCP client that reads a hostile issue may not.
 
-A separate ADR decides the details before any code. This one fixes only the direction, the HTTP
-endpoint, and what that ADR has to keep:
+[ADR 0015](0015-sandbox-credentials.md) decides the details before any code. This one fixes only
+the direction, the HTTP endpoint, and what that ADR has to keep:
 
 - The endpoint is a handler inside the session's network stack, not a listener on the host's
   loopback, which every program on the PC could use.
