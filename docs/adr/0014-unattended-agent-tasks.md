@@ -126,12 +126,21 @@ a commit of its own:
 - `diff --stat` stores nothing. `apply` after it writes the last `diff` that showed the changes,
   or refuses. docs/sandbox.md says today that `--path` works after `--stat`, so it changes too.
 - Every other `diff` gives its review an ID, a hash over the paths, kinds, refusals and content
-  hashes, all computed on the host. It prints the ID to standard error. `apply --review ID`
-  writes that review, or nothing if it has been replaced.
+  hashes, all computed on the host. It also covers the rest that decides what `apply` does: each
+  change's risk, the file it was compared with at the copy, and whether the diff showed it whole.
+  Two reviews with one ID are then the same to apply. `diff` prints the ID to standard error.
+  `apply --review ID`, with `--all` or `--path` as always, writes from that review, or nothing if
+  it has been replaced. It is a new request, not a field of the old one, because an older manager
+  would ignore the field and write what it holds.
 - A plain `apply` writes only the last review that was printed to a console. A `diff` whose
   output goes to a pipe or a file never replaces that one, and its own review can be applied only
   by ID. The manager keeps the newest of each kind. Somebody who reads through a pager applies by
-  ID.
+  ID. The refusal of a plain `apply` does not name that ID: the newest piped `diff` may not be the
+  one this person read.
+- An `apply` leaves both reviews and their IDs as they are, so a review can be applied in parts. A
+  change whose file an `apply` has written since is never written again: the same version counts
+  as done, and another version is refused until a new `diff`, even if the project's file is back
+  at what both were compared with.
 
 The tests come first and fail today: a `diff` in a console, an edit in the guest, then `diff
 --stat` or a `diff` into a pipe. `apply --path` and `apply --all` must write the bytes of the

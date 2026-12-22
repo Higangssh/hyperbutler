@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -109,11 +110,48 @@ type sess struct {
 	vm     VM
 	policy *egress.Policy
 	sent   map[string]copyin.Copied
-	// items is what the last diff read: what apply writes, and nothing else ever is. shown names
-	// the ones a diff showed whole, which is what --all may take.
-	items    []session.Item
-	shown    map[string]bool
-	reviewed bool
+	// The newest review that was printed to a console, which a plain apply writes, and the
+	// newest of the others, which only its ID applies. Nothing else is ever written.
+	console, other *printedReview
+}
+
+// printedReview is what one diff read and its client printed. It does not change: an apply
+// moves sess.sent on, and a change whose base is no longer that is not written.
+type printedReview struct {
+	id    string
+	items []session.Item
+	// shown names the ones the diff showed whole, which is what --all may take.
+	shown map[string]bool
+}
+
+// reviewID is a hash of all that decides what an apply of a review does, computed here from
+// what was read, so two reviews with one ID are the same to apply. Every field has a fixed
+// size or its length before it: no name the guest picks can pass for another field.
+func reviewID(items []session.Item, shown map[string]bool) string {
+	h := sha256.New()
+	str := func(s string) {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(s)))
+		h.Write(n[:])
+		_, _ = io.WriteString(h, s)
+	}
+	for _, it := range items {
+		var base [sha256.Size]byte
+		flags := byte(0)
+		if it.Change.Base != nil {
+			base, flags = *it.Change.Base, 1
+		}
+		if shown[it.Path] {
+			flags |= 2
+		}
+		str(it.Path)
+		str(it.Refused)
+		str(string(it.Risk))
+		h.Write([]byte{byte(it.Kind), flags})
+		h.Write(it.Sum[:])
+		h.Write(base[:])
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // New loads the sessions recorded in dir, none of them running. Problems with a record are
@@ -229,8 +267,8 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 		if err != nil {
 			return Reply{}, err
 		}
-		return r, keep()
-	case OpApply:
+		return r, keep(req.Console)
+	case OpApply, OpApplyReview:
 		return m.apply(s, req)
 	case OpCommits:
 		return m.commits(ctx, s, req.Branch)
@@ -456,7 +494,7 @@ func (m *Manager) endVM(s *sess) {
 		s.vm = nil
 	}
 	s.running.Store(false)
-	s.items, s.reviewed = nil, false
+	s.console, s.other = nil, nil
 }
 
 // history brings the project's branches and tags in as a bundle: no reflog, stash,
@@ -684,7 +722,7 @@ func (m *Manager) stop(ctx context.Context, s *sess, discard, remove bool, progr
 		}
 		m.endVM(s)
 	}
-	s.items, s.reviewed = nil, false
+	s.console, s.other = nil, nil
 	if gone {
 		// The record last: a crash before it leaves a session that can be removed again.
 		if err := m.host.RemoveDisk(s.rec.Slot); err != nil {
@@ -797,9 +835,9 @@ func hostFile(root *os.Root, p string) ([]byte, bool) {
 
 var kindNames = map[wire.Kind]string{wire.Added: "added", wire.Modified: "modified", wire.Deleted: "deleted"}
 
-// diff reads the session's changes for showing them. keep makes them the review; the caller
-// calls it once somebody has seen them.
-func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, keep func() error, _ error) {
+// diff reads the session's changes for showing them. keep makes them a review; the caller
+// calls it once they are printed, and says whether that was to a console.
+func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, keep func(bool) error, _ error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	items, err := m.changesLocked(ctx, s)
@@ -842,7 +880,10 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 		}
 		r.Items = append(r.Items, d)
 	}
-	return r, func() error {
+	if !statOnly {
+		r.Review = reviewID(items, shown)
+	}
+	return r, func(console bool) error {
 		if statOnly {
 			return nil // a list shows no change
 		}
@@ -851,16 +892,63 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 		if s.vm != vm {
 			return fmt.Errorf("%s stopped before its changes were printed; run diff again", s.rec.Name)
 		}
-		s.items, s.shown, s.reviewed = items, shown, true
+		p := &printedReview{id: r.Review, items: items, shown: shown}
+		for _, old := range []*printedReview{s.console, s.other} {
+			if old != nil && old.id == p.id {
+				p = old // the same bytes: one copy of them is enough
+			}
+		}
+		if console {
+			s.console = p
+		} else {
+			s.other = p
+		}
 		return nil
 	}, nil
+}
+
+// toApply picks the review that req applies. The caller holds s.mu.
+func (s *sess) toApply(req *Request) (*printedReview, error) {
+	name := s.rec.Name
+	if req.Op == OpApplyReview {
+		for _, p := range []*printedReview{s.console, s.other} {
+			if p != nil && p.id == req.Review {
+				return p, nil
+			}
+		}
+		return nil, fmt.Errorf("no review of %s has the ID %q now, so nothing was applied: a newer diff replaced it, or the session was stopped; `hyperbutler sandbox diff %s` again, read it and use the ID it prints", name, review.Shorten(req.Review, 80), name)
+	}
+	switch {
+	case s.console != nil:
+		return s.console, nil
+	case s.other != nil:
+		// Not its ID: a script's diff may have come after the one this person read.
+		return nil, fmt.Errorf("no diff of %s was printed to a console, so nothing was applied; run `hyperbutler sandbox diff %s` in a console and apply again, or, if you read a diff in a file or a pager, add --review with the ID it printed", name, name)
+	}
+	return nil, fmt.Errorf("nothing was reviewed; `hyperbutler sandbox diff %s` first: apply writes what the review showed", name)
+}
+
+// applied says whether an apply since the review it comes from has written it, or another
+// version of its file: its base is then not the file it was compared with.
+func (s *sess) applied(it session.Item) (same, other bool) {
+	now, ok := s.sent[it.Path]
+	if base := it.Change.Base; ok == (base != nil) && (!ok || now.Sum == *base) {
+		return false, false
+	}
+	if it.Change.Delete {
+		same = !ok
+	} else {
+		same = ok && now.Sum == it.Sum
+	}
+	return same, !same
 }
 
 func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.reviewed {
-		return Reply{}, fmt.Errorf("nothing was reviewed; `hyperbutler sandbox diff %s` first: apply writes what the review showed", s.rec.Name)
+	from, err := s.toApply(req)
+	if err != nil {
+		return Reply{}, err
 	}
 	want := map[string]bool{}
 	for _, p := range req.Paths {
@@ -868,55 +956,59 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 	}
 	var r Reply
 	var changes []apply.Change
-	for _, it := range s.items {
+	for _, it := range from.items {
 		named := want[review.Escape(it.Path)]
 		delete(want, review.Escape(it.Path))
+		same, other := s.applied(it)
 		switch {
 		case !named && !req.All:
 		case it.Refused != "":
 			if named {
 				r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: it.Refused})
 			}
+		case same:
+			if named {
+				r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "this change was applied already"})
+			}
+		case other:
+			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "another version of it was applied since this review; `hyperbutler sandbox diff " + s.rec.Name + "` shows what is left"})
 		case it.Risk != "" && !named:
 			// Each of these can run code later: --all does not take them.
 			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: it can run code or redirect a tool (" + string(it.Risk) + "); name it with --path after reading it"})
-		case !named && !s.shown[it.Path]:
+		case !named && !from.shown[it.Path]:
 			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: the review did not show all of it; name it with --path"})
 		default:
 			changes = append(changes, it.Change)
 		}
 	}
 	for p := range want {
-		r.Outcomes = append(r.Outcomes, Outcome{Path: review.Escape(p), Error: "not in the last review"})
+		r.Outcomes = append(r.Outcomes, Outcome{Path: review.Escape(p), Error: "not in this review; its paths are written as diff prints them"})
 	}
 	done, err := apply.Apply(s.rec.Dir, changes)
 	if err != nil {
 		return Reply{}, err
 	}
-	applied := map[string]bool{}
+	written := map[string]bool{}
 	for _, o := range done {
 		out := Outcome{Path: review.Escape(o.Path)}
 		if o.Err != nil {
 			out.Error = review.Shorten(o.Err.Error(), 400)
 		} else {
-			applied[o.Path] = true
+			written[o.Path] = true
 		}
 		r.Outcomes = append(r.Outcomes, out)
 	}
-	// What is on this computer now is the base of the next conflict check.
-	kept := s.items[:0]
-	for _, it := range s.items {
-		if !applied[it.Path] {
-			kept = append(kept, it)
-			continue
-		}
-		if it.Change.Delete {
+	// What is on this computer now is the base of the next conflict check, and what tells
+	// both reviews that this change is done.
+	for _, it := range from.items {
+		switch {
+		case !written[it.Path]:
+		case it.Change.Delete:
 			delete(s.sent, it.Path)
-		} else {
+		default:
 			s.sent[it.Path] = copyin.Copied{Sum: it.Sum}
 		}
 	}
-	s.items = kept
 	s.rec.Sent = sentToRecord(s.sent)
 	if err := m.store.save(s.rec); err != nil {
 		return r, err
@@ -1187,7 +1279,8 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// The goroutine ends with the connection, which Serve closes.
-	printed := make(chan bool, 1)
+	type answer struct{ printed, console bool }
+	answered := make(chan answer, 1)
 	go func() {
 		var next Request
 		line, err := readLine(br, maxRequest)
@@ -1195,7 +1288,7 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 		if !ok {
 			cancel()
 		}
-		printed <- ok
+		answered <- answer{ok, next.Console}
 	}()
 	s, err := m.find(req.Name)
 	if err != nil {
@@ -1208,15 +1301,19 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 		return
 	}
 	select {
-	case <-printed:
+	case <-answered:
 		return // it left, or cannot have printed what it does not have yet
 	default:
 	}
-	if err := enc.Encode(r); err != nil || req.StatOnly || !<-printed {
+	if err := enc.Encode(r); err != nil || req.StatOnly {
+		return
+	}
+	a := <-answered
+	if !a.printed {
 		return
 	}
 	var done Reply
-	if err := keep(); err != nil {
+	if err := keep(a.console); err != nil {
 		done.Error = err.Error()
 	}
 	_ = enc.Encode(done)

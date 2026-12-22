@@ -84,9 +84,25 @@ hyperbutler sandbox commits work       # the agent's commits, into branch sandbo
 
 `apply` writes exactly the bytes `diff` read; it does not ask the session again, so you must
 run `diff` first. A `diff` that was cancelled, or whose output could not be written, does not
-count, and neither does `--stat`: `apply` still writes what the last full `diff` showed. `--all`
-takes only what `diff` showed whole: name a binary file, or a change too long to show, with
-`--path`. What the review says:
+count, and neither does `--stat`. `--all` takes only what `diff` showed whole: name a binary
+file, or a change too long to show, with `--path`.
+
+A plain `apply` writes the last `diff` that was printed to a console, so a script that runs
+`diff` while you read does not change what you apply. A `diff` that went to a pager or a file is
+applied by its ID, which every `diff` prints to standard error (`review 3f9a...`):
+
+```powershell
+hyperbutler sandbox diff work > changes.txt
+hyperbutler sandbox apply work --review 3f9a... --all   # the whole ID
+```
+
+A terminal that Windows does not see as a console (Git Bash's window may be one) counts as a
+pipe too. The ID stands for exactly what that `diff` read. hyperbutler keeps the last review of
+each kind until the session stops; the ID of an older one writes nothing. You can apply a review
+in parts, and the ID stays the same. If you apply from both, the first one wins for a file: the
+other review's version of it is then refused, and a new `diff` shows what is left.
+
+What the review says:
 
 - **RISK**: a change that can run code or point a tool at a server later: a `Makefile`, a
   CI workflow, a package manifest, editor tasks, a coding agent's settings file, a new

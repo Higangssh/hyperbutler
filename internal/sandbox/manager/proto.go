@@ -28,14 +28,18 @@ const (
 	OpList   Op = "ls"
 	OpDiff   Op = "diff"
 	// OpPrinted follows OpDiff's reply on the same connection, once the client has printed
-	// it: only then is it the review that OpApply writes.
+	// it: only then is it a review that can be applied.
 	OpPrinted Op = "printed"
-	OpApply   Op = "apply"
-	OpCommits Op = "commits"
-	OpAllow   Op = "allow"
-	OpBlocked Op = "blocked"
-	OpTerm    Op = "term"
-	OpPing    Op = "ping"
+	// OpApply writes from the last review that was printed to a console.
+	OpApply Op = "apply"
+	// OpApplyReview writes from the review with the ID in Review. It is no field of OpApply:
+	// an older manager would ignore that and write whatever it holds.
+	OpApplyReview Op = "apply-review"
+	OpCommits     Op = "commits"
+	OpAllow       Op = "allow"
+	OpBlocked     Op = "blocked"
+	OpTerm        Op = "term"
+	OpPing        Op = "ping"
 	// OpQuit ends the manager and every running session (uninstall).
 	OpQuit Op = "quit"
 )
@@ -64,7 +68,14 @@ type Request struct {
 	// StatOnly asks for the list alone, which is no review.
 	StatOnly bool `json:"statOnly,omitempty"`
 
-	// OpApply: the paths from the last review, or All of them but the risky ones.
+	// OpPrinted: the diff went to a console, where a person could read it. Anything else can
+	// be applied only by its ID.
+	Console bool `json:"console,omitempty"`
+
+	// OpApplyReview.
+	Review string `json:"review,omitempty"`
+
+	// OpApply and OpApplyReview: paths from the review, or All of them but the risky ones.
 	Paths []string `json:"paths,omitempty"`
 	All   bool     `json:"all,omitempty"`
 
@@ -92,7 +103,8 @@ type Reply struct {
 	Bytes    int64     `json:"bytes,omitempty"`   // OpRun
 
 	Items    []DiffItem `json:"items,omitempty"`    // OpDiff
-	Outcomes []Outcome  `json:"outcomes,omitempty"` // OpApply
+	Review   string     `json:"review,omitempty"`   // OpDiff: the review's ID; none for StatOnly
+	Outcomes []Outcome  `json:"outcomes,omitempty"` // OpApply, OpApplyReview
 
 	Branch  string `json:"branch,omitempty"`  // OpCommits
 	Commits string `json:"commits,omitempty"` // OpCommits: git's words

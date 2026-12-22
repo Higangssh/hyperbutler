@@ -50,7 +50,9 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
       Ctrl+] named when you left it (sh-2, ...)
   hyperbutler sandbox shell NAME [COMMAND ARG...]   another terminal
   hyperbutler sandbox diff NAME [--stat]   what changed; apply writes exactly this (--stat: a list, no review)
-  hyperbutler sandbox apply NAME (--all | --path PATH...)
+  hyperbutler sandbox apply NAME [--review ID] (--all | --path PATH...)
+      Writes changes of the last diff printed to a console. A diff in a file or a pager is
+      applied with the ID it printed to standard error.
   hyperbutler sandbox commits NAME [--branch BRANCH]   fetch the agent's commits into a branch
   hyperbutler sandbox allow NAME ENTRY...   widen a running session's network
   hyperbutler sandbox blocked NAME      what it asked for and did not get
@@ -684,7 +686,17 @@ func sandboxDiff(in *install, args []string, stdout, stderr io.Writer) (int, err
 		return 1, err
 	}
 	defer func() { _ = c.Close() }()
-	r, err := c.Do(&manager.Request{Op: manager.OpDiff, Name: pos[0], StatOnly: *stat}, func(p string) { _, _ = fmt.Fprintln(stderr, p) })
+	f, ok := stdout.(*os.File)
+	return showDiff(c, pos[0], *stat, ok && isConsole(f), stdout, stderr)
+}
+
+// showDiff prints a session's changes and has the manager keep them as a review. console says
+// that stdout is one: only then does a plain apply write this review, because what went to a
+// pipe or a file may be a script's, which nobody read.
+func showDiff(c interface {
+	Do(*manager.Request, func(string)) (manager.Reply, error)
+}, name string, stat, console bool, stdout, stderr io.Writer) (int, error) {
+	r, err := c.Do(&manager.Request{Op: manager.OpDiff, Name: name, StatOnly: stat}, func(p string) { _, _ = fmt.Fprintln(stderr, p) })
 	if err != nil {
 		return 1, err
 	}
@@ -692,16 +704,30 @@ func sandboxDiff(in *install, args []string, stdout, stderr io.Writer) (int, err
 	if err := printDiff(stdout, r.Items); err != nil {
 		return 1, fmt.Errorf("print the changes: %w; nothing was reviewed", err)
 	}
-	if *stat {
+	if stat {
 		if len(r.Items) > 0 {
-			_, _ = fmt.Fprintf(stderr, "this list is no review; `hyperbutler sandbox diff %s` shows the changes, and apply writes what that showed\n", pos[0])
+			_, _ = fmt.Fprintf(stderr, "this list is no review; `hyperbutler sandbox diff %s` shows the changes, and apply writes what that showed\n", name)
 		}
 		return 0, nil
 	}
-	// A manager of v0.4.0-rc.2 or older, still running after an update, has kept the review
-	// and hung up: only an answer is a refusal.
-	if done, err := c.Do(&manager.Request{Op: manager.OpPrinted, Name: pos[0]}, nil); done.Error != "" {
+	older := r.Review == ""
+	if older {
+		_, _ = fmt.Fprintln(stderr, "this review has no ID: the running sandbox manager is older than this hyperbutler. It ends some minutes after the last session stopped, and the next command starts the new one")
+		if !console {
+			return 0, nil // it would take this diff for the one a plain apply writes
+		}
+	}
+	// A manager of v0.4.0-rc.2 or older has kept the review and hung up: from an older one,
+	// only an answer is a refusal.
+	if done, err := c.Do(&manager.Request{Op: manager.OpPrinted, Name: name, Console: console}, nil); done.Error != "" || err != nil && !older {
 		return 1, fmt.Errorf("keep this review for apply: %w", err)
+	}
+	if older {
+		return 0, nil
+	}
+	_, _ = fmt.Fprintf(stderr, "review %s\n", r.Review)
+	if !console && len(r.Items) > 0 {
+		_, _ = fmt.Fprintf(stderr, "this did not go to a console, so only its ID applies it: `hyperbutler sandbox apply %s --review %s --all`\n", name, r.Review)
 	}
 	return 0, nil
 }
@@ -738,20 +764,40 @@ func printDiff(out io.Writer, items []manager.DiffItem) error {
 	return stdout.Flush() // the first error of any write above
 }
 
-func sandboxApply(in *install, args []string, stdout, stderr io.Writer) (int, error) {
+// applyRequest reads the arguments of sandbox apply.
+func applyRequest(args []string, stderr io.Writer) (*manager.Request, error) {
 	fs := flag.NewFlagSet("sandbox apply", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	all := fs.Bool("all", false, "every change of the last review, except the risky ones")
+	all := fs.Bool("all", false, "every change of the review, except the risky ones")
 	var paths listFlag
-	fs.Var(&paths, "path", "this change of the last review (repeat)")
+	fs.Var(&paths, "path", "this change of the review (repeat)")
+	id := fs.String("review", "", "the review with this ID, which diff printed (default: the last diff printed to a console)")
 	pos, err := parseInterleaved(fs, args)
+	if err != nil {
+		return nil, err
+	}
+	if len(pos) != 1 || (!*all && len(paths) == 0) {
+		return nil, errors.New("sandbox apply takes a session name and --all or --path")
+	}
+	req := &manager.Request{Op: manager.OpApply, Name: pos[0], All: *all, Paths: paths}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "review" {
+			req.Op, req.Review = manager.OpApplyReview, *id
+		}
+	})
+	if req.Op == manager.OpApplyReview && req.Review == "" {
+		// A script that lost the ID must not get the review of a person's console instead.
+		return nil, errors.New("--review is empty; it takes the ID that `hyperbutler sandbox diff` printed")
+	}
+	return req, nil
+}
+
+func sandboxApply(in *install, args []string, stdout, stderr io.Writer) (int, error) {
+	req, err := applyRequest(args, stderr)
 	if err != nil {
 		return 2, err
 	}
-	if len(pos) != 1 || (!*all && len(paths) == 0) {
-		return 2, errors.New("sandbox apply takes a session name and --all or --path")
-	}
-	r, err := sandboxOne(in, &manager.Request{Op: manager.OpApply, Name: pos[0], All: *all, Paths: paths}, stderr)
+	r, err := sandboxOne(in, req, stderr)
 	if err != nil {
 		return 1, err
 	}
