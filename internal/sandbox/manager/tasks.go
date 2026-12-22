@@ -23,14 +23,16 @@ import (
 const (
 	tookWait   = 30 * time.Second // until the session says that it took the command
 	stopWait   = 15 * time.Second // until a task that was asked to stop has ended
-	attachWait = 10 * time.Second // until a guest answers a new connection
+	attachWait = 10 * time.Second // until a guest takes a new connection
 	// A broken connection is made again after minRetry, then at growing intervals.
 	minRetry = time.Second
 	maxRetry = 30 * time.Second
-	// silentLimit is how long the guest may not answer, in awake time.
+	// silentLimit is how long the guest may not answer, in awake time. An attach and a probe wait
+	// as long: a late answer is one.
 	silentLimit = 2 * time.Minute
-	// probeEvery is how long a task may print nothing until the guest is asked for an answer.
-	probeEvery = time.Minute
+	// probeEvery is how often a guest is asked for an answer while its task prints nothing. A
+	// freeze right after some output is found after two of them and silentLimit.
+	probeEvery = 30 * time.Second
 	saveEvery  = time.Minute
 	// maxTaskWait bounds one OpTaskGet or OpTaskOutput: the manager does not notice a client
 	// that left, and does not end while it serves one.
@@ -139,6 +141,7 @@ type taskRun struct {
 
 	sent  chan struct{} // closed before the command goes out
 	took  chan struct{} // closed when the session has taken the command
+	dead  chan struct{} // closed when the program is known to have ended; see park
 	ended chan struct{} // closed when rec has the end
 
 	mu  sync.Mutex
@@ -150,11 +153,14 @@ type taskRun struct {
 	again   chan struct{}
 	killing bool // the VM is being ended because of this task
 	// silent is since when the task's connection is broken, and hung since when the guest does
-	// not answer probe. heard says that the task has printed something since probe last looked.
-	silent, hung silence
-	heard        bool
-	ran          time.Duration
-	stop         *stopCall
+	// not answer probe. heard says that the task has printed something since probe last looked,
+	// and forgot that the guest answered last that it does not know the task's terminal.
+	silent, hung  silence
+	heard, forgot bool
+	ran           time.Duration
+	// stop is the last run of the stop script, and struck the last one that found something of
+	// the task. After that one, the task did not end by itself.
+	stop, struck *stopCall
 }
 
 // cause is something that ends a task with its VM.
@@ -262,7 +268,7 @@ func (m *Manager) startTask(s *sess, req *Request) (*taskRun, error) {
 	}
 	t := &taskRun{
 		m: m, s: s, vm: s.vm, key: key, out: out,
-		sent: make(chan struct{}), took: make(chan struct{}), ended: make(chan struct{}),
+		sent: make(chan struct{}), took: make(chan struct{}), dead: make(chan struct{}), ended: make(chan struct{}),
 		rec: task.Record{
 			Session: name, Task: n, State: task.Running,
 			Command: task.RedactCommand(req.Argv), EnvNames: task.EnvNames(req.Env),
@@ -430,7 +436,8 @@ func (t *taskRun) read(ctx context.Context, off int64, wait time.Duration) (Repl
 	return Reply{Output: &o}, nil
 }
 
-// halt ends the task's program and leaves the session. The guest is asked, so it can fail.
+// halt ends the task's program and leaves the session. The guest is asked, so it can fail. It
+// returns once the program has ended: the record can take longer (park), and says so.
 func (t *taskRun) halt(ctx context.Context) (Reply, error) {
 	if c := t.runStop(true); c != nil {
 		err := fmt.Errorf("it did not end within %s", stopWait)
@@ -438,6 +445,8 @@ func (t *taskRun) halt(ctx context.Context) (Reply, error) {
 		for wait := true; wait; {
 			select {
 			case <-t.ended:
+				wait = false
+			case <-t.dead:
 				wait = false
 			case <-done:
 				done = nil
@@ -453,7 +462,7 @@ func (t *taskRun) halt(ctx context.Context) (Reply, error) {
 		if t.vm.over.Err() != nil {
 			<-t.ended // with its VM
 		}
-		if !t.hasEnded() {
+		if !t.hasEnded() && !isClosed(t.dead) {
 			return Reply{Task: t.record()}, fmt.Errorf("%s/%d may still run: %w; `hyperbutler sandbox stop %s` ends it with its session", t.rec.Session, t.rec.Task, err, t.rec.Session)
 		}
 	}
@@ -473,15 +482,15 @@ func refused(err error) bool {
 var errNotSent = errors.New("the session does not answer")
 
 // terminal runs one connection to a terminal, which req starts or attaches to, and returns the
-// exit code that ends it. The guest has wait to take the connection and wait again to answer.
+// exit code that ends it. The guest has dial to take the connection and then wait to answer.
 // sent is called before the request goes out: an error without errNotSent leaves open whether
 // it arrived. output gets each piece, and whether it is the connection's first.
-func (vm *runningVM) terminal(req ctl.TermRequest, wait time.Duration, sent func(), output func(p []byte, first bool)) (int32, error) {
+func (vm *runningVM) terminal(req ctl.TermRequest, dial, wait time.Duration, sent func(), output func(p []byte, first bool)) (int32, error) {
 	j, err := json.Marshal(req)
 	if err != nil {
 		return 0, err
 	}
-	c, err := vm.Dialer(ctl.Port, wait).DialContext(vm.over)
+	c, err := vm.Dialer(ctl.Port, dial).DialContext(vm.over)
 	if err != nil {
 		return 0, fmt.Errorf("%w: %w", errNotSent, err)
 	}
@@ -523,8 +532,8 @@ func (t *taskRun) follow(start ctl.TermRequest) {
 		pause = minRetry
 		t.print(&seen, p, first)
 	}
-	for req, wait := start, tookWait; ; {
-		code, err := t.vm.terminal(req, wait, func() {
+	for req, dial, wait := start, tookWait, tookWait; ; {
+		code, err := t.vm.terminal(req, dial, wait, func() {
 			if req.Attach == "" {
 				close(t.sent)
 			}
@@ -541,12 +550,13 @@ func (t *taskRun) follow(start ctl.TermRequest) {
 		}
 		t.mu.Lock()
 		t.silent.begin(t.ran)
+		t.forgot = refused(err)
 		t.mu.Unlock()
 		if refused(err) && t.lost() {
 			return
 		}
 		// Not the start's ID and size: the request to attach has neither.
-		req, wait = ctl.TermRequest{Attach: start.ID}, attachWait
+		req, dial, wait = ctl.TermRequest{Attach: start.ID}, attachWait, silentLimit
 		select {
 		case <-t.vm.over.Done():
 			t.gone()
@@ -581,11 +591,19 @@ func (t *taskRun) print(seen *task.Replay, p []byte, first bool) {
 	t.out.Append(p)
 }
 
-// exited ends the task with its program. A program that ends because its VM is being ended
-// is not reported before that VM is gone, or stays.
-func (t *taskRun) exited(code int32) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// programEnded notes that the task's program has ended. No limit applies from then on. The
+// caller holds t.mu and calls park next.
+func (t *taskRun) programEnded() {
+	close(t.dead)
+	if len(t.why) > 0 && !t.killing {
+		t.rec.Detail = "the program has ended while its session was being stopped; the task ends when that is done"
+	}
+}
+
+// park waits while the task's VM is being ended, until it is gone or stays: a program that ends
+// meanwhile may have ended because of that. The caller holds t.mu, which park lets go of while
+// it waits. Only follow gets here.
+func (t *taskRun) park() {
 	for len(t.why) > 0 && t.vm.over.Err() == nil {
 		again := make(chan struct{})
 		t.again = again
@@ -596,6 +614,14 @@ func (t *taskRun) exited(code int32) {
 		}
 		t.mu.Lock()
 	}
+}
+
+// exited ends the task with its program.
+func (t *taskRun) exited(code int32) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.programEnded()
+	t.park()
 	c := t.stop
 	switch {
 	case len(t.why) > 0:
@@ -618,18 +644,23 @@ func (t *taskRun) gone() {
 // lost decides about a task whose terminal the guest does not know any more: sbxd was killed,
 // or the exit code went missing. The VM stays, with the user's other terminals. lost reports
 // false if the stop script could not tell or not end the task; follow then tries again, until
-// watch takes the guest for unreachable.
+// watch ends the VM. While something else is ending that, there is no other run.
 func (t *taskRun) lost() bool {
 	c := t.runStop(false)
 	<-c.done
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	known := c.err == nil && (c.code == task.StopNone || c.code == task.StopEnded)
+	if known {
+		t.programEnded()
+	}
+	t.park()
 	switch {
-	case len(t.why) > 0 || c.err != nil || c.code != task.StopNone && c.code != task.StopEnded:
+	case len(t.why) > 0 || !known:
 		return false
-	case c.asked:
+	case c.asked || t.struck != nil && t.struck.asked:
 		t.end(task.Stopped, "", nil, "")
-	case c.code == task.StopNone:
+	case t.struck == nil:
 		unknown, detail := int32(-1), ""
 		if !isClosed(t.took) {
 			// Not not-started, which invites a second run: a short command can have ended, and
@@ -643,12 +674,12 @@ func (t *taskRun) lost() bool {
 	return true
 }
 
-// runStop runs the stop script, or joins the run in progress. It returns nil if the task has
-// ended.
+// runStop runs the stop script, or joins the run in progress. It returns nil if the task or its
+// program has ended.
 func (t *taskRun) runStop(asked bool) *stopCall {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.hasEnded() {
+	if t.hasEnded() || isClosed(t.dead) {
 		return nil
 	}
 	c := t.stop
@@ -657,6 +688,11 @@ func (t *taskRun) runStop(asked bool) *stopCall {
 		t.stop = c
 		t.wg.Go(func() {
 			c.code, c.err = t.stopScript()
+			if c.err == nil && (c.code == task.StopEnded || c.code == task.StopLeft) {
+				t.mu.Lock()
+				t.struck = c
+				t.mu.Unlock()
+			}
 			close(c.done)
 		})
 	}
@@ -672,7 +708,7 @@ func (t *taskRun) stopScript() (int32, error) {
 	req := start
 	var no error // the guest's answer to start
 	for pause := minRetry; ; pause = min(2*pause, maxRetry) {
-		code, err := t.vm.terminal(req, tookWait, func() {}, func([]byte, bool) {})
+		code, err := t.vm.terminal(req, tookWait, tookWait, func() {}, func([]byte, bool) {})
 		switch {
 		case err == nil:
 			return code, nil
@@ -696,7 +732,7 @@ func (t *taskRun) stopScript() (int32, error) {
 }
 
 // watch looks at the clock once a second, for the time limit and for a guest that does not
-// answer.
+// answer. An end of the program that was seen before the limit passed wins.
 func (t *taskRun) watch() {
 	clock := task.NewClock(t.m.now)
 	tick := time.NewTicker(time.Second)
@@ -708,6 +744,10 @@ func (t *taskRun) watch() {
 		case <-tick.C:
 		}
 		t.mu.Lock()
+		if isClosed(t.dead) {
+			t.mu.Unlock()
+			return
+		}
 		var slept bool
 		if t.ran, slept = clock.Tick(); slept {
 			// The two minutes are in a row: a guest may need a while after a sleep, and a night
@@ -720,6 +760,8 @@ func (t *taskRun) watch() {
 		case t.hasEnded() || t.killing:
 		case limit > 0 && t.ran >= limit:
 			t.kill(task.TimeLimit, "", "the time limit passed and the session's network is cut; its VM is being ended")
+		case t.silent.tooLong(t.ran) && t.forgot:
+			t.kill(task.Interrupted, task.TerminalLost, "the session has lost the task's terminal and could not end what may be left of the task, so its network is cut; its VM is being ended")
 		case t.silent.tooLong(t.ran) || t.hung.tooLong(t.ran):
 			t.kill(task.Interrupted, task.Unreachable, "the session does not answer and its network is cut; its VM is being ended")
 		}
@@ -729,31 +771,43 @@ func (t *taskRun) watch() {
 
 // probe asks a guest whose task prints nothing for a terminal that does not exist. A guest that
 // hangs can leave the task's connection open, so only a missing answer tells it from a program
-// that is quiet.
+// that is quiet. The next question does not wait for the answer to the last one, whose
+// connection can be dead. silentLimit bounds how many are open: sbxd takes 12 connections.
 func (t *taskRun) probe() {
+	failed := make(chan struct{}, 1)
 	for wait := probeEvery; ; {
 		select {
 		case <-t.ended:
 			return
+		case <-failed:
+			wait = attachWait
+			continue
 		case <-time.After(wait):
 		}
+		wait = probeEvery
 		t.mu.Lock()
 		heard := t.heard
 		t.heard = false
+		if !heard {
+			t.hung.begin(t.ran)
+		}
 		t.mu.Unlock()
-		if wait = probeEvery; heard {
+		if heard {
 			continue
 		}
-		_, err := t.vm.terminal(ctl.TermRequest{Attach: "probe"}, attachWait, func() {}, func([]byte, bool) {})
-		t.mu.Lock()
-		switch {
-		case refused(err):
-			t.hung = silence{}
-		case !t.heard:
-			t.hung.begin(t.ran)
-			wait = attachWait
-		}
-		t.mu.Unlock()
+		t.wg.Go(func() {
+			_, err := t.vm.terminal(ctl.TermRequest{Attach: "probe"}, attachWait, silentLimit, func() {}, func([]byte, bool) {})
+			if refused(err) {
+				t.mu.Lock()
+				t.hung = silence{}
+				t.mu.Unlock()
+				return
+			}
+			select {
+			case failed <- struct{}{}:
+			default:
+			}
+		})
 	}
 }
 

@@ -121,20 +121,25 @@ What ends a task, as `task ls` shows it:
 | State | What happened | Your next step |
 |---|---|---|
 | `exited 0` | the program ended by itself with this code. The session stays up | `diff` |
-| `exited, code unknown` | nothing of it runs, and its code was lost. The reason says if the command may never have run | `task logs`, `diff` |
+| `exited, code unknown` | nothing of it runs, and its code was lost. If the command may never have run, a line below the table says so (`detail` with `--json`) | `task logs`, `diff` |
 | `stopped` | `task stop`. The session stays up | `diff` |
 | `time-limit` | the limit passed and the VM is gone | `start`, then `diff` |
 | `interrupted (session-stopped)` | `sandbox stop` | `start`, then `diff` |
 | `interrupted (windows-session-ended)` | you signed out, or Windows restarted | the same |
 | `interrupted (manager-ended)` | an upgrade of hyperbutler, or its sandbox process ended | the same |
-| `interrupted (vm-ended)`, `(unreachable)` | the VM ended, or did not answer for two minutes | the same |
-| `interrupted (terminal-lost)` | the session lost track of the program, and it was ended | `diff` |
+| `interrupted (vm-ended)` | the VM ended | the same |
+| `interrupted (unreachable)` | the session did not answer for two minutes, so its VM was ended | the same |
+| `interrupted (terminal-lost)` | the session lost track of the program, and it was ended. If that was not possible for two minutes, the VM was | `diff`, after `start` if the session has stopped |
 | `not-started` | the session did not take the command; the reason is with it | `task start`, or `rm` |
 
 "The work stays" means what had reached the session's disk. A VM that ends without a shutdown,
 because it hung or its sandbox process was killed, can lose what was written in the last half
 minute, as after a power cut: a new file can then be empty. The time that such a task ran can be
 up to a minute short.
+
+The VM of a session that froze is ended about three minutes later at the latest. A session that is
+only slow is left alone, as long as it answers within two minutes. Time that the PC sleeps does not
+count here either.
 
 Closing the window, or the program that started the task, does not end it. A task is never started
 again by itself: that could cost money, or do things twice. A program that the task leaves running in
@@ -144,8 +149,10 @@ end could end your task. Do what the message says, or accept it with `--accept-j
 CI job that waits for the task anyway.
 
 `task stop` asks the session to end the program. If it does not end, the command returns 1, and
-`sandbox stop` ends the whole session. A finished task keeps its session's VM and memory until you
-stop the session, because a stopped one cannot be reviewed.
+`sandbox stop` ends the whole session. While a `sandbox stop` is at work, a program that has ended
+can still show as `running`, with a line that says so; `task stop` then returns 0. A finished task
+keeps its session's VM and memory until you stop the session, because a stopped one cannot be
+reviewed.
 
 ### In a script
 

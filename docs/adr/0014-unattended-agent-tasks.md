@@ -273,6 +273,10 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
   after 5 s, and reports whether it found any. A process that cleared its environment and left
   the session escapes this. If the task's terminal has not ended after 15 s, `task stop` returns
   1 and names `sandbox stop`.
+- **An end during a `sandbox stop`.** A program that ends while its VM is being ended may have
+  ended because of that, so the task stays `running` until the VM is gone or the stop has failed.
+  `detail` says meanwhile that the program has ended, and `task stop` returns 0. If the VM stays,
+  the task ends as if nobody had asked for the stop, with its exit code.
 - The manager follows `stop-N` to its exit code, connecting again as for a task. `sbxd`
   keeps a finished terminal until somebody attaches to get that code, and holds eight at most. If
   the user has all eight open, `task start` and `task stop` fail and say so, and `task stop` names
@@ -281,7 +285,9 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
   broker, and from then on the program can send nothing and start no paid request. Then it asks
   the guest to shut down, waits 20 s, and terminates the VM through its own VM handle. It does not
   wait for the session's lock, which a review may hold for ten minutes. The disk, the record and
-  the session stay. `sandbox start`, then `diff`, shows the work.
+  the session stay. `sandbox start`, then `diff`, shows the work. An end of the program that the
+  manager saw before the limit passed wins, also while a `sandbox stop` keeps it from being
+  recorded: the VM is not ended for the limit, and `ranSeconds` stops at that end.
 - **Limit without a broker.** Only the broker can end a VM. While it does not answer, the manager
   asks again every second and keeps the VM's handle; today it lets go of it after one failed
   try. Until the VM is gone the task stays `running`, and `detail` says that the limit passed and
@@ -312,8 +318,11 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
 - The guest may no longer know the terminal. Either `sbxd` was killed, or the task ended and the
   exit code was lost: `sbxd` forgets a finished terminal even if sending the code failed. The VM
   stays, with the user's other terminals. The manager runs the stop script. If it found nothing,
-  the task is `exited` with code -1. If it ended something, the task is `interrupted`, with
-  `terminal-lost`. If the script cannot run or something survives it, the next rule applies.
+  the task is `exited` with code -1. If it ended something, in this run or an earlier one, the
+  task is `interrupted`, with `terminal-lost`. If the script cannot run or something survives it,
+  the manager tries again, but not while a `sandbox stop` is at work. After two awake minutes it
+  ends the VM as for the limit. That is `terminal-lost` too: the guest answered, so `unreachable`
+  would be false.
   - The connection can break before the session said anything, and the script then finds nothing.
     The request may not have arrived, or a short command has run and its answer was lost. This is
     `exited` with -1 and a `detail`, and `run` and `start` return 1. It is not `not-started`: that
@@ -322,8 +331,13 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
   VM as for the limit. A sleep starts the two minutes again, or the short wakes of one night in
   Modern Standby would add up to them.
 - A guest that hangs can leave the connection open. While a task prints nothing, the manager
-  therefore asks once a minute for a terminal that does not exist. A refusal is an answer; none
-  within 10 s starts the two minutes.
+  therefore asks every 30 s for a terminal that does not exist. A refusal is an answer, and the two
+  minutes run from the first question without one. The first question comes at most a minute after
+  the last output, so the network of a guest that froze is cut, and the end of its VM begun, within
+  about three minutes. An earlier version that asked once a minute took 4m05s in a real VM.
+- A late answer is an answer. A guest that is short of memory can take long, so a question, and the
+  request to attach again, stay open for the two minutes. The manager still asks the next question
+  after 30 s, in case the connection of the last one is dead.
 - A full host disk does not stop the task. What could not be written counts as dropped.
 - When the task has ended, the manager waits until the queue is on disk. If its own time is up
   first, at a sign-out for example, it goes on for up to 2 s, as long as no write fails. Only what
@@ -429,6 +443,8 @@ In the private `sandbox` folder, next to the session's record:
   - a guest that ignores the limit; a limit and a `task stop` during a `diff`; hours of sleep in
     the clock; a broker that is silent for two minutes at the limit, with a second session
     running; no power request with limit 0;
+  - a program that ends, a limit that passes, a lost terminal and a `task stop` during a `sandbox
+    stop` that fails; a guest that answers after 15 s, after 110 s and never;
   - a new manager after a kill; an old manager's `ping`; `quit-if-idle` during a slow boot; a
     manager in a job; the policy set while a session runs; a second task refused;
   - no variable value in any file, and no token-shaped argument in any file or output; nothing left
