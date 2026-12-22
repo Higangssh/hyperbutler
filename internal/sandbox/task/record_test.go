@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -316,14 +315,21 @@ func TestSaveHeldRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var released atomic.Bool
-	time.AfterFunc(time.Second, func() { released.Store(true); _ = f.Close() })
-	saved := make(chan error)
+	s.patience = time.Minute
+	saved := make(chan error, 1)
 	go func() { saved <- s.Save(sample("x", 1, Exited)) }()
 	time.Sleep(200 * time.Millisecond)
-	if err := s.Save(sample("y", 1, Running)); err != nil || released.Load() {
-		t.Errorf("the other task's record: %v, waited: %v", err, released.Load())
+	// The old record is let go only after this, so it cannot have waited for that.
+	if err := s.Save(sample("y", 1, Running)); err != nil {
+		t.Errorf("the other task's record: %v", err)
 	}
+	select {
+	case err := <-saved:
+		t.Errorf("saved over a held record: %v", err)
+		saved <- err
+	default:
+	}
+	_ = f.Close()
 	if err := <-saved; err != nil {
 		t.Error(err)
 	}
