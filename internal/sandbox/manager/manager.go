@@ -578,6 +578,7 @@ func readEnd(r io.Reader, w io.Writer, limit int64) (int32, error) {
 func (m *Manager) gitOut(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, m.git, append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: git with fixed subcommands; values checked by the callers
 	cmd.Env = gitEnv()
+	copyin.NoWindow(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
