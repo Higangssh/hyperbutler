@@ -126,5 +126,16 @@ commands, none failed) **failed on one metric**: the engine went from 29 to 31 t
 +2.2 fitted against an allowed 2.0; memory, handles and goroutines passed. v0.4.0 waits
 for a new candidate and its own soak ([release.md](release.md)).
 
+v0.4.0-rc.3 has the fixes of Docker Engine 29.10.1 and 29.10.2 (docker-engine 29.10.2, rebuilt
+from Alpine edge's package, [ADR 0005](adr/0005-guest-image.md)) and linux-virt 6.18.70. In the
+agent sandbox, `apply` now writes only what a full `diff` printed: a `--stat` list, a diff that
+was cut off and a refused `stop` or `rm` used to count as a review too, and `--all` now leaves
+out changes whose text the diff did not show. Also fixed: `sandbox diff` could wait for ever,
+and `attach` could lose output, when a reply ended on a buffer boundary. Tested on one machine
+before the tag (Windows 11 Home 26300), with a local build of the same guest inputs: `bench/compat`
+(62 of 62), `bench/compose`, seven of the compat tools (Java and .NET were skipped), a read-only
+bind mount, and sandbox sessions with `diff` and `apply`. CVE-2026-135124 itself was not
+reproduced. The 24 h soak has not run yet; it gates v0.4.0.
+
 Bind mounts from Windows paths work but are not yet fast for write-heavy trees: use a
 named volume for `node_modules`.
