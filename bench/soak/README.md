@@ -32,9 +32,11 @@ or the VM, grows over time.
   service (`hyperbutler-broker.exe`, ADR 0004) runs, its private bytes and handle count
   are sampled and judged too (`-broker-abs`, `-broker-rel`; handles with the engine's
   limits), and the run fails if the service stops or restarts. The CSV also records,
-  unjudged, heap alloc, idle, released, stacks, Go `Sys`, the GC count, and any other VM
-  or engine running on the host at the time (`foreign`).
-- **Profiles.** With `-profile-dir`, heap, allocs and goroutine profiles and a stats
+  unjudged, heap alloc, idle, released, stacks, Go `Sys`, the GC count, how many of
+  the engine's threads the Go runtime owns (`go_threads`: a step there is a thread the
+  runtime added for a blocking call and keeps, not one Windows or a DLL started), and any
+  other VM or engine running on the host at the time (`foreign`).
+- **Profiles.** With `-profile-dir`, heap, allocs, goroutine and thread-creation profiles and a stats
   document are fetched from the diag endpoint at the end of the warm-up and at the end of
   the run, while the workload still runs (`go tool pprof`).
 - **Verdict**, per metric, over the samples after `-warmup`: each `-bucket` (default

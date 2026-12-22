@@ -18,6 +18,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 )
@@ -151,6 +152,10 @@ func applyMemoryLimit(limit string, lookupEnv func(string) (string, bool), set f
 type Stats struct {
 	// Goroutines is runtime.NumGoroutine().
 	Goroutines int `json:"goroutines"`
+	// GoThreads is how many of the process's threads the Go runtime owns, or -1 if the
+	// runtime does not say. The runtime keeps a thread it added for a blocking call, so
+	// this tells such a step from threads Windows or a DLL started.
+	GoThreads int64 `json:"go_threads"`
 	// Handles is the number of open kernel handles (Windows) or file descriptors
 	// (Linux), or -1 if it could not be read.
 	Handles int64 `json:"handles"`
@@ -196,12 +201,22 @@ type MemStats struct {
 	NextGC       uint64 `json:"next_gc"`
 }
 
+func goThreads() int64 {
+	s := []metrics.Sample{{Name: "/sched/threads/total:threads"}}
+	metrics.Read(s)
+	if s[0].Value.Kind() != metrics.KindUint64 {
+		return -1
+	}
+	return int64(s[0].Value.Uint64()) //nolint:gosec // G115: a thread count
+}
+
 // Snapshot reads the current Stats. It stops the world briefly (runtime.ReadMemStats).
 func Snapshot() Stats {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	return Stats{
 		Goroutines:      runtime.NumGoroutine(),
+		GoThreads:       goThreads(),
 		Handles:         handleCount(),
 		MemoryLimit:     debug.SetMemoryLimit(-1),
 		OS:              osMemory(),

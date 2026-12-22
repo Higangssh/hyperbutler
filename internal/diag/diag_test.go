@@ -128,6 +128,9 @@ func TestSnapshot(t *testing.T) {
 	if s.Goroutines < 1 {
 		t.Errorf("Goroutines = %d", s.Goroutines)
 	}
+	if s.GoThreads < 1 {
+		t.Errorf("GoThreads = %d", s.GoThreads)
+	}
 	if s.Handles < 1 && (s.Handles != -1 || runtime.GOOS == "windows" || runtime.GOOS == "linux") {
 		t.Errorf("Handles = %d", s.Handles)
 	}

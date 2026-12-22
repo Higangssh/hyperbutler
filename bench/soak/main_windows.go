@@ -469,6 +469,7 @@ sampling:
 				if o := st.OS; o != nil {
 					extra["os_private"], extra["os_heap_committed"] = u(o.PrivateBytes), u(o.HeapCommitted)
 				}
+				extra["go_threads"] = strconv.FormatInt(st.GoThreads, 10)
 				extra["ws_trims"] = strconv.FormatInt(st.WorkingSetTrims, 10)
 				series[trimsSeries] = append(series[trimsSeries], Point{T: t, V: float64(st.WorkingSetTrims)})
 				addAdjusted(row, float64(m.HeapReleased))
@@ -539,9 +540,9 @@ sampling:
 }
 
 // extraColumns are CSV columns recorded for analysis but not judged.
-var extraColumns = []string{"heap_alloc", "heap_idle", "heap_released", "stack_inuse", "go_sys", "num_gc", "os_private", "os_heap_committed", "foreign", "ws_trims"}
+var extraColumns = []string{"heap_alloc", "heap_idle", "heap_released", "stack_inuse", "go_sys", "num_gc", "os_private", "os_heap_committed", "foreign", "ws_trims", "go_threads"}
 
-// fetchProfiles saves the engine's heap, allocs and goroutine profiles, so growth or a
+// fetchProfiles saves the engine's heap, allocs, goroutine and thread profiles, so growth or a
 // large working set can be traced afterwards (`go tool pprof`).
 func fetchProfiles(ctx context.Context, dc *hostmon.DiagClient, dir, tag string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -550,6 +551,7 @@ func fetchProfiles(ctx context.Context, dc *hostmon.DiagClient, dir, tag string)
 	}
 	for _, p := range []struct{ path, file string }{
 		{"/debug/pprof/heap", "heap"}, {"/debug/pprof/allocs", "allocs"}, {"/debug/pprof/goroutine?debug=1", "goroutine.txt"},
+		{"/debug/pprof/threadcreate?debug=1", "threadcreate.txt"},
 		{"/debug/stats", "stats.json"},
 	} {
 		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
