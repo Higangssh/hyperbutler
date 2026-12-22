@@ -43,6 +43,21 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
         --env NAME         pass this variable from here into the terminal (repeat)
         --include PATH     copy a file kept out as a secret (repeat)
         --memory MB, --cpus N, --large
+  hyperbutler sandbox run --detach [flags] DIR COMMAND [ARG...]
+      Copies DIR into a new session, starts COMMAND there as a background task, prints the
+      task's name (NAME/1) and returns. The session is always kept. Also takes the flags of
+      task start.
+  hyperbutler sandbox task start [flags] NAME COMMAND [ARG...]   a task in a running session
+        --time-limit D     end the task and its session's VM after D: 1m to 168h, default 4h, 0: never
+        --env NAME         pass this variable from here to the task (repeat)
+        --allow-sleep      let the PC go to sleep while the task runs
+        --accept-job-bound start it even if it can end with the program that started the sandbox
+        --json
+  hyperbutler sandbox task ls [NAME] [--json]
+  hyperbutler sandbox task logs [--follow] [--tail N] [--raw] TASK   TASK is NAME (its newest) or NAME/N
+  hyperbutler sandbox task wait [--timeout D] [--json] TASK...
+      Exit code 0: all ended with code 0. 3: the timeout passed. 4: one ended in another way.
+  hyperbutler sandbox task stop [--json] TASK   ends the program; the session goes on
   hyperbutler sandbox install [--msi FILE]
       Downloads and installs the agent sandbox image, a separate installer of about 260 MB
       that this release pins by hash; Windows asks for permission once. run and start offer
@@ -103,6 +118,8 @@ func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, 
 		return sandboxInstall(in, rest, stdout, stderr)
 	case "run":
 		return sandboxRun(in, rest, stdin, stdout, stderr)
+	case "task":
+		return sandboxTask(in, rest, stdout, stderr)
 	case "shell", "attach":
 		return sandboxTerm(in, sub, rest, stderr)
 	case "ls":
@@ -134,7 +151,7 @@ func (l *listFlag) Set(s string) error { *l = append(*l, s); return nil }
 // it is optional, which matters because PowerShell drops it on the way into a function.
 func parseCommand(fs *flag.FlagSet, args []string) (target string, argv []string, err error) {
 	if err := fs.Parse(args); err != nil {
-		return "", nil, err
+		return "", nil, &flagError{err}
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
@@ -168,14 +185,22 @@ func (in *install) sandboxDir() string { return filepath.Join(in.l.Home, "sandbo
 // sandboxClient connects to the manager, starting it when none runs, or an idle one is of
 // another version or depends on another program's job object.
 func sandboxClient(in *install) (*manager.Client, error) {
+	return sandboxClientOr(in, func() error { return startSandboxManager(in) })
+}
+
+// sandboxClientOr is sandboxClient with something else to do when no manager runs.
+func sandboxClientOr(in *install, start func() error) (*manager.Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := manager.Connect(ctx, manager.PipeName(in.l.Tag()), winjob.CanLeave(), func() error { return spawnSandboxManager(in) })
+	c, err := manager.Connect(ctx, manager.PipeName(in.l.Tag()), winjob.CanLeave(), start)
 	if err != nil && ctx.Err() != nil {
 		return nil, fmt.Errorf("%w; see %s", err, filepath.Join(in.l.LogDir(), "sandbox.log"))
 	}
 	return c, err
 }
+
+// startSandboxManager is a variable for the tests, whose program is no manager.
+var startSandboxManager = spawnSandboxManager
 
 // spawnSandboxManager starts the manager in the background, as spawnEngine does the
 // engine: it outlives this terminal, which is what a kept session is for.
@@ -450,12 +475,26 @@ func sandboxRun(in *install, args []string, stdin io.Reader, stdout, stderr io.W
 	fs.Var(&allow, "allow", "also allow: host, host:port, *.host, lan:host")
 	fs.Var(&env, "env", "pass this variable into the terminal")
 	fs.Var(&include, "include", "copy a file kept out as a secret")
+	detach := fs.Bool("detach", false, "run the command as a background task and return")
+	fs.BoolVar(detach, "d", false, "short for --detach")
+	bg := addTaskFlags(fs)
 	target, argv, err := parseCommand(fs, args)
 	if err != nil {
 		return 2, err
 	}
 	if target == "" {
 		return 2, errors.New("sandbox run takes a folder")
+	}
+	if *detach {
+		if len(argv) == 0 {
+			return 2, errors.New("sandbox run --detach takes a folder and a command")
+		}
+		if err := bg.check(); err != nil {
+			return 2, err
+		}
+		stdin = nil // it asks nothing, also in a console
+	} else if f := bg.given(); f != "" {
+		return 2, fmt.Errorf("--%s belongs to a background task: it needs --detach", f)
 	}
 	dir, err := filepath.Abs(target)
 	if err != nil {
@@ -468,20 +507,23 @@ func sandboxRun(in *install, args []string, stdin io.Reader, stdout, stderr io.W
 	if err := ensureSandboxImage(in, stdin, stdout, stderr); err != nil {
 		return 1, err
 	}
-	c, err := sandboxClient(in)
-	if err != nil {
-		return 1, err
-	}
-	defer func() { _ = c.Close() }()
-	r, err := c.Do(&manager.Request{
+	req := &manager.Request{
 		Op: manager.OpRun, Name: *name, Kept: *name != "", Dir: dir, Mode: *mode, Allow: allow, Include: include,
 		MemoryMB: *memory, CPUs: *cpus, LargeOK: *large,
-	}, func(p string) { _, _ = fmt.Fprintln(stderr, p) })
+	}
+	if *detach {
+		req.Op, req.Argv, req.Env = manager.OpTaskRun, argv, envs
+		bg.fill(req)
+	}
+	r, err := sandboxOne(in, req, stderr)
 	if err != nil {
 		return 1, err
 	}
 	for _, s := range r.Skipped {
 		_, _ = fmt.Fprintf(stderr, "left out: %s (%s)\n", s.Path, s.Reason)
+	}
+	if *detach {
+		return taskStarted(in, r, *bg.asJSON, stdout, stderr)
 	}
 	s := r.Session
 	_, _ = fmt.Fprintf(stdout, "session %s: %d files, %d MiB, network %s. Ctrl+] leaves the terminal; the session goes on.\n", s.Name, r.Files, r.Bytes>>20, s.Mode)
@@ -681,13 +723,17 @@ func sandboxList(in *install, stdout io.Writer) error {
 		_, _ = fmt.Fprintln(stdout, "no sessions")
 		return nil
 	}
-	t := newTable(stdout, "NAME", "STATE", "KEPT", "NETWORK", "MEMORY", "PROJECT")
+	t := newTable(stdout, "NAME", "STATE", "KEPT", "NETWORK", "MEMORY", "NEWEST TASK", "PROJECT")
 	for _, s := range r.Sessions {
 		state := "stopped"
 		if s.Running {
 			state = "running"
 		}
-		t.row(s.Name, state, strconv.FormatBool(s.Kept), s.Mode, strconv.Itoa(s.MemoryMB)+" MiB", s.Dir)
+		newest := "-"
+		if s.Task != nil {
+			newest = taskRef(s.Task) + " " + taskState(s.Task)
+		}
+		t.row(s.Name, state, strconv.FormatBool(s.Kept), s.Mode, strconv.Itoa(s.MemoryMB)+" MiB", newest, s.Dir)
 	}
 	t.flush()
 	return nil

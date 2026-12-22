@@ -382,8 +382,9 @@ used (1 certificate, no error), and `ca-extra.pem` has one ACE, the user's; `uni
 ## --json (REQ-UX-008)
 
 `status`, `version`, `config list`, `config get`, `config path`, `diagnose`, `uninstall`,
-`doctor` and `import` take `--json`. Every document is one object with `"schema": 1`. Within a schema version
-fields are only added; removing or renaming one means a new version.
+`doctor`, `import`, `sandbox run --detach` and `sandbox task start|ls|wait|stop` take `--json`.
+Every document is one object with `"schema": 1`. Within a schema version fields are only added;
+removing or renaming one means a new version.
 `cmd/hyperbutler/schema_test.go` pins every field name, so a change fails the tests.
 
 - `version`: `schema`, `version`, `goVersion`, `os`, `arch`, `imagePinned`, and `revision`,
@@ -484,6 +485,23 @@ fields are only added; removing or renaming one means a new version.
   container (REQ-UX-024, added without a schema change) also has `image`, `state`,
   `project`, `projectDir`, `requires`, `capAdd`, `binds`, `ports`, `volumes`, `networks`,
   `writableBytes` (not copied; -1: unknown) and `notes`; never its environment or command.
+- `sandbox task start` and `task stop` (added 2026-12-22, REQ-SBX-014; [ADR
+  0014](../adr/0014-unattended-agent-tasks.md)): `schema` and `task`. `sandbox task ls`:
+  `schema` and `tasks`, by session and number. `sandbox task wait`: `schema`, `timedOut` (the
+  `--timeout` passed and a task still runs) and `tasks`, in the order asked.
+  Each task has `session`, `task` (its number), `state`, `command` (redacted), `envNames`
+  (names, never values), `started`, `ranSeconds` (while the PC was awake), `limitSeconds` (0: no
+  limit), `outputBytes` (all output), `outputDropped` (what is not kept) and `outputGap` (some
+  may be missing or repeated), and when known `ended`, `exitCode`, `reason` and `detail`.
+  States: `running`, `exited` (the only one with `exitCode`: 128+n after signal n, -1 if nobody
+  knows it), `stopped`, `time-limit`, `interrupted` (the only one with `reason`:
+  `session-stopped`, `vm-ended`, `manager-ended`, `windows-session-ended`, `terminal-lost` or
+  `unreachable`) and `not-started` (`detail` says why). The exit code and the output are what the
+  session says: `exitCode` 0 is no reason to apply anything.
+- `sandbox run --detach` (added 2026-12-22): `schema`, `session` (`name`, `dir`, `running`,
+  `kept`, `mode`, `memoryMB`, `created`), `files` and `bytes` (what was copied), `skipped` (what
+  was left out: `path`, `reason`) and `task`, as above. When the command exits with 4, because the
+  session did not take the task, it and `task start` still print the document.
 
 ## Tests and fuzzing
 

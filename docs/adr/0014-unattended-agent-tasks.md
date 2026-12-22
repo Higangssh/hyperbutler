@@ -169,7 +169,10 @@ hyperbutler sandbox task stop [--json] REF
 - `run` and `start` return when the session has taken the command. They wait up to one more
   second and say so on standard error if the task has already ended, which shows a mistyped
   command at once. That message does not change the exit code. Standard output is the reference
-  alone (`fix/1`). Everything else goes to standard error.
+  alone (`fix/1`), also with code 4. Everything else goes to standard error.
+- `task wait NAME` waits for the task that is the newest when it starts. If the manager is told to
+  end meanwhile, `wait` reads the end that it saved, and does not start a new manager in the middle
+  of an upgrade. `logs --follow` returns 1 then.
 - `logs` prints what is kept, with terminal control sequences removed and other control and
   bidirectional characters replaced. `--raw` gives the recorded bytes. Ctrl+C in `logs --follow`
   or `wait` ends only that command.

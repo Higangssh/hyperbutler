@@ -14,6 +14,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/config"
 	"github.com/Higangssh/hyperbutler/internal/dockerenv"
 	"github.com/Higangssh/hyperbutler/internal/engine"
+	"github.com/Higangssh/hyperbutler/internal/schema"
 )
 
 // jsonKeys returns the field names of the JSON object v encodes to, with nested objects
@@ -128,6 +129,24 @@ func TestSchemaFields(t *testing.T) {
 		[]string{"schema", "home", "dryRun", "keepData", "items", "kept", "failed", "notes",
 			"items[].kind", "items[].path", "items[].detail", "kept[].kind", "kept[].path", "kept[].detail",
 			"failed[].kind", "failed[].path", "failed[].detail"})
+
+	code := int32(0)
+	tk := schema.Task{Session: "s", Task: 1, State: "exited", ExitCode: &code, Reason: "r", Detail: "d", Command: []string{"c"}, EnvNames: []string{"E"},
+		Started: now, Ended: now, RanSeconds: 1, LimitSeconds: 1, OutputBytes: 1, OutputDropped: 1, OutputGap: true}
+	taskKeys := func(at string, more ...string) []string {
+		for _, k := range []string{"session", "task", "state", "exitCode", "reason", "detail", "command", "envNames", "started", "ended",
+			"ranSeconds", "limitSeconds", "outputBytes", "outputDropped", "outputGap"} {
+			more = append(more, at+k)
+		}
+		return more
+	}
+	checkKeys(t, "sandbox task start and stop", schema.SandboxTask{Schema: 1, Task: tk}, taskKeys("task.", "schema", "task"))
+	checkKeys(t, "sandbox task ls", schema.SandboxTasks{Schema: 1, Tasks: []schema.Task{tk}}, taskKeys("tasks[].", "schema", "tasks"))
+	checkKeys(t, "sandbox task wait", schema.SandboxWait{Schema: 1, TimedOut: true, Tasks: []schema.Task{tk}}, taskKeys("tasks[].", "schema", "timedOut", "tasks"))
+	checkKeys(t, "sandbox run --detach", schema.SandboxRun{Schema: 1, Files: 1, Bytes: 1, Skipped: []schema.SandboxSkipped{{Path: "p", Reason: "r"}}, Task: tk,
+		Session: schema.SandboxSession{Name: "s", Dir: "d", Running: true, Kept: true, Mode: "dev", MemoryMB: 1, Created: now}},
+		taskKeys("task.", "schema", "session", "files", "bytes", "skipped", "skipped[].path", "skipped[].reason", "task",
+			"session.name", "session.dir", "session.running", "session.kept", "session.mode", "session.memoryMB", "session.created"))
 }
 
 // TestUninstallKinds pins the values of uninstall's item kinds, which scripts match on,
@@ -162,6 +181,11 @@ func TestSchemaAlwaysThere(t *testing.T) {
 		// Items is [] (not null) when nothing is left; the commands always set it.
 		"diagnose":  {DiagnoseJSON{Files: []string{}}, []string{"schema", "file", "files"}},
 		"uninstall": {UninstallJSON{Items: []UninstallItem{}}, []string{"schema", "home", "dryRun", "keepData", "items"}},
+		"task": {schema.SandboxTask{}, []string{"schema", "task", "task.session", "task.task", "task.state", "task.command", "task.envNames",
+			"task.started", "task.ranSeconds", "task.limitSeconds", "task.outputBytes", "task.outputDropped", "task.outputGap"}},
+		"tasks": {schema.SandboxTasks{}, []string{"schema", "tasks"}},
+		"wait":  {schema.SandboxWait{}, []string{"schema", "timedOut", "tasks"}},
+		"run":   {schema.SandboxRun{}, []string{"schema", "session", "files", "bytes", "skipped", "task", "session.running", "session.kept"}},
 	} {
 		got := jsonKeys(t, c.v)
 		for _, w := range c.want {

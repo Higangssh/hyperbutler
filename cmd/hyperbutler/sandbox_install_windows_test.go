@@ -279,6 +279,15 @@ func TestSandboxEnsure(t *testing.T) {
 			t.Errorf("%v, fetched %d", err, fx.fetched)
 		}
 	})
+	t.Run("without stdin it asks nothing, also in a console", func(t *testing.T) { // sandbox run --detach
+		fx := newSetupFixture(t)
+		fx.console = isConsole
+		var out bytes.Buffer
+		err := fx.ensure(ctx, nil, io.Discard, &out)
+		if err == nil || !strings.Contains(err.Error(), sandboxInstallCommand) || out.Len() != 0 || fx.fetched != 0 {
+			t.Errorf("%v %q, fetched %d", err, out.String(), fx.fetched)
+		}
+	})
 	for answer, wantInstall := range map[string]bool{"y\n": true, "YES\r\n": true, "n\n": false, "\n": false, "": false, "maybe\n": false} {
 		t.Run(fmt.Sprintf("answer %q", answer), func(t *testing.T) {
 			fx := newSetupFixture(t)

@@ -22,7 +22,7 @@ hyperbutler sandbox install
 
 `sandbox run` and `start` offer the same when the image is missing or does not match, and say
 how much they would download; nothing is downloaded without you saying yes. Where nobody can
-answer (a script, redirected input), they print the command and fail.
+answer (a script, redirected input), and with `run --detach`, they print the command and fail.
 
 The command downloads the MSI of your hyperbutler's own release from GitHub, refuses it unless
 its SHA-256 is the one built into `hyperbutler.exe`, and asks Windows for permission once; the
@@ -71,6 +71,107 @@ hyperbutler sandbox ls
 ```
 
 A terminal whose program has ended shows what it printed last and its exit code, once.
+
+## Handing over a task
+
+`run --detach` gives the session one command to work on and returns. The task goes on when you
+close the window, and you review its result later:
+
+```powershell
+hyperbutler sandbox run --detach --name fix --env OPENAI_API_KEY C:\src\myapp npx -y "@openai/codex" exec "fix the failing test"
+hyperbutler sandbox task ls                   # every task and how it stands
+hyperbutler sandbox task logs --follow fix    # Ctrl+C leaves; the task goes on
+hyperbutler sandbox task wait fix             # returns when it has ended
+hyperbutler sandbox diff fix                  # then read what it did
+```
+
+The image has Node.js and Python but no agent, so `npx` fetches one here. You can also install it in
+a session first and start the task there:
+
+```powershell
+hyperbutler sandbox run --name work C:\src\myapp       # npm i -g @openai/codex, then exit
+hyperbutler sandbox task start --env OPENAI_API_KEY work codex exec "fix the failing test"
+```
+
+`run --detach` and `task start` print the task's name, such as `fix/1`, to standard output, and
+everything else to standard error. `fix` alone means the session's newest task. A session runs one
+task at a time, and `run --detach` always keeps its session, also without `--name`. Flags go before
+the folder or the session's name; what follows is the command's. Nobody is there to answer, so a
+program that asks a question gets an empty input and no terminal to ask on: use your agent's
+non-interactive mode. A long prompt belongs in a file of the project, since a command takes at most
+64 KiB.
+
+**Secrets.** Pass a key with `--env NAME`, never in the command. hyperbutler stores the command and
+the names of the variables with the task, but not their values. It removes from the command what
+looks like a secret, which is a net and not a guarantee. The output is stored as it was printed, in
+your private data folder, so a key that the agent prints is in it. `sandbox rm` deletes all of it.
+
+**The time limit.** A task may run for 4 hours; `--time-limit` takes `1m` to `168h`, or `0` for no
+limit. When it passes, hyperbutler cuts the session's network and then ends its VM, with any other
+terminal that you have open in it. That needs nothing from the agent. The work stays on the
+session's disk: `sandbox start fix`, then `sandbox diff fix`. Time that the PC sleeps does not
+count.
+
+**Sleep.** While a task with a limit runs, the PC does not go to sleep by itself. `--allow-sleep`
+lets it, and so does `--time-limit 0`. Closing the lid still puts it to sleep, and on battery
+Windows may do so too. The task then pauses, and goes on afterwards.
+
+What ends a task, as `task ls` shows it:
+
+| State | What happened | Your next step |
+|---|---|---|
+| `exited 0` | the program ended by itself with this code. The session stays up | `diff` |
+| `stopped` | `task stop`. The session stays up | `diff` |
+| `time-limit` | the limit passed and the VM is gone | `start`, then `diff` |
+| `interrupted (session-stopped)` | `sandbox stop` | `start`, then `diff` |
+| `interrupted (windows-session-ended)` | you signed out, or Windows restarted | the same |
+| `interrupted (manager-ended)` | an upgrade of hyperbutler, or its sandbox process ended | the same |
+| `interrupted (vm-ended)`, `(unreachable)` | the VM ended, or did not answer for two minutes | the same |
+| `interrupted (terminal-lost)` | the session lost track of the program, and it was ended | `diff` |
+| `not-started` | the session did not take the command; the reason is with it | `task start`, or `rm` |
+
+Closing the window, or the program that started the task, does not end it. A task is never started
+again by itself: that could cost money, or do things twice. A program that the task leaves running in
+the background is no longer part of it, so neither the limit nor `task stop` ends that one; `sandbox
+stop` does. If hyperbutler says that it runs inside another program's job object, that program's
+end could end your task. Do what the message says, or accept it with `--accept-job-bound`, as in a
+CI job that waits for the task anyway.
+
+`task stop` asks the session to end the program. If it does not end, the command returns 1, and
+`sandbox stop` ends the whole session. A finished task keeps its session's VM and memory until you
+stop the session, because a stopped one cannot be reviewed.
+
+### In a script
+
+Every task command but `logs` takes `--json` ([the fields](research/settings.md#--json-req-ux-008)),
+and none of them asks anything.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | done; for `task wait`, every task ended by itself with code 0 |
+| 1 | hyperbutler could not do it, or does not know whether it did |
+| 2 | wrong arguments |
+| 3 | `task wait --timeout` passed and a task still runs |
+| 4 | `task wait`: a task ended in any other way. `run --detach`, `task start`: the session did not take the command |
+
+```powershell
+$task = hyperbutler sandbox run --detach --time-limit 2h --env OPENAI_API_KEY C:\src\myapp sh ./agent.sh
+if ($LASTEXITCODE -ne 0) { throw "the task did not start" }
+$session = $task.Split('/')[0]
+
+hyperbutler sandbox task wait $task
+$ended = $LASTEXITCODE
+hyperbutler sandbox task logs --tail 20 $task
+Write-Host "$task has ended (code $ended). Read it: hyperbutler sandbox diff $session"
+```
+
+The script stops there on purpose. **Never let a script apply because the exit code is 0.** The code
+and the output are what the program in the session says about itself, and a program that was tricked
+says 0 too. Read the `diff`, then `apply`.
+
+`task logs` prints what is kept, the newest 12 to 16 MiB, without the control sequences that a
+terminal would act on. `--raw` prints the bytes as they came: do not send those to a terminal if
+you do not trust the session.
 
 ## Bringing the work out
 
@@ -211,8 +312,8 @@ hyperbutler sandbox start work
 hyperbutler sandbox rm work       # disk and record gone
 ```
 
-A session without `--name` is deleted when you stop it. Both that and `rm` refuse while there
-are changes nobody applied; `--discard` overrides that.
+A session without `--name` is deleted when you stop it, unless `run --detach` made it. Both that
+and `rm` refuse while there are changes nobody applied or a task runs; `--discard` overrides that.
 
 `hyperbutler uninstall` removes every session too; `--keep-data` keeps their disks and records.
 Moving the data folder (`config set data`) is refused while a session's disk is in it.

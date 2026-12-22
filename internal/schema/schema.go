@@ -1,6 +1,6 @@
 // Package schema holds the --json documents (REQ-UX-008) that more than one front end
-// reads: `hyperbutler status --json`, `config list --json`, `doctor --json` and
-// `diagnose --json`. The CLI prints them, and the GUI (ADR 0008) builds and reads the
+// reads: `hyperbutler status --json`, `config list --json`, `doctor --json`,
+// `diagnose --json` and those of the agent sandbox. The CLI prints them, and the GUI (ADR 0008) builds and reads the
 // same values in process, so both see one definition.
 //
 // Every document is one JSON object whose "schema" field is Version. Within a schema
@@ -149,5 +149,81 @@ type Diagnose struct {
 // DiagnoseMissing is one file diagnose did not include.
 type DiagnoseMissing struct {
 	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// Task is a background task of the agent sandbox (ADR 0014). It is not the manager's record
+// (internal/sandbox/task), which may change. ExitCode, output and Detail are what the session
+// says, so a program must not take ExitCode 0 for work that is safe to apply.
+type Task struct {
+	Session string `json:"session"`
+	Task    int    `json:"task"`
+	// State is running, exited, stopped, time-limit, interrupted or not-started. ExitCode comes
+	// with exited alone, and Reason with interrupted alone.
+	State    string `json:"state"`
+	ExitCode *int32 `json:"exitCode,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+	// Command is redacted, and EnvNames has no values. Neither is null.
+	Command  []string  `json:"command"`
+	EnvNames []string  `json:"envNames"`
+	Started  time.Time `json:"started"`
+	// Ended is absent while the task runs, and when nobody saw the end.
+	Ended time.Time `json:"ended,omitzero"`
+	// RanSeconds counts the time the PC was awake. LimitSeconds 0 is no limit.
+	RanSeconds   int64 `json:"ranSeconds"`
+	LimitSeconds int64 `json:"limitSeconds"`
+	// OutputBytes counts all output, OutputDropped what is not kept, and OutputGap says that
+	// some may be missing or repeated.
+	OutputBytes   int64 `json:"outputBytes"`
+	OutputDropped int64 `json:"outputDropped"`
+	OutputGap     bool  `json:"outputGap"`
+}
+
+// SandboxTask is `hyperbutler sandbox task start --json` and `task stop --json`.
+type SandboxTask struct {
+	Schema int  `json:"schema"`
+	Task   Task `json:"task"`
+}
+
+// SandboxTasks is `hyperbutler sandbox task ls --json`, by session and number.
+type SandboxTasks struct {
+	Schema int    `json:"schema"`
+	Tasks  []Task `json:"tasks"`
+}
+
+// SandboxWait is `hyperbutler sandbox task wait --json`, in the order asked. TimedOut says that
+// --timeout passed and a task still runs.
+type SandboxWait struct {
+	Schema   int    `json:"schema"`
+	TimedOut bool   `json:"timedOut"`
+	Tasks    []Task `json:"tasks"`
+}
+
+// SandboxRun is `hyperbutler sandbox run --detach --json`: the new session, what was copied
+// into it, and its task.
+type SandboxRun struct {
+	Schema  int              `json:"schema"`
+	Session SandboxSession   `json:"session"`
+	Files   int              `json:"files"`
+	Bytes   int64            `json:"bytes"`
+	Skipped []SandboxSkipped `json:"skipped"`
+	Task    Task             `json:"task"`
+}
+
+// SandboxSession is an agent sandbox session.
+type SandboxSession struct {
+	Name     string    `json:"name"`
+	Dir      string    `json:"dir"`
+	Running  bool      `json:"running"`
+	Kept     bool      `json:"kept"`
+	Mode     string    `json:"mode"`
+	MemoryMB int       `json:"memoryMB"`
+	Created  time.Time `json:"created"`
+}
+
+// SandboxSkipped is a project file that was left out of the copy.
+type SandboxSkipped struct {
+	Path   string `json:"path"`
 	Reason string `json:"reason"`
 }
