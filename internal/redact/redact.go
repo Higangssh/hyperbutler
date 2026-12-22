@@ -14,7 +14,8 @@
 //     scheme);
 //   - HTTP Authorization, Proxy-Authorization, Cookie and X-Registry-Auth header values;
 //   - Bearer tokens, JWTs, PEM private keys, and tokens with a well-known prefix (GitHub,
-//     GitLab, Docker Hub, AWS access key ids, Slack).
+//     GitLab, Docker Hub, AWS access key ids, Slack, npm, Stripe, Hugging Face, and the model
+//     providers whose keys start with sk-, AIza, gsk_ or xai-).
 //
 // Paths and user names in paths are not secrets and stay. Redaction errs on the side of
 // removing too much: a word after "token:" in an error message is removed too.
@@ -115,7 +116,7 @@ var (
 	reLeadVal = regexp.MustCompile(`^(?:"(?:[^"\\]|\\.)*"|[^\s,}\]"]+)`)
 	reJWT     = regexp.MustCompile(`eyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]*`)
 	// Tokens with a published prefix.
-	reToken = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{20,}|dckr_pat_[A-Za-z0-9_\-]{20,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9\-]{10,})`)
+	reToken = regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{20,}|dckr_pat_[A-Za-z0-9_\-]{20,}|A[KS]IA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9\-]{10,}|sk-[A-Za-z0-9_\-]{20,}|[rs]k_live_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_\-]{35}|gsk_[A-Za-z0-9]{20,}|xai-[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,})`)
 )
 
 // keyNeedles are in the normalized form (normalize) of every line that holds a secret
@@ -130,7 +131,8 @@ var lineRules = []struct {
 }{
 	{func(raw, _ string) bool { return strings.Contains(raw, "eyJ") }, whole(reJWT)},
 	{func(raw, _ string) bool {
-		return strings.Contains(raw, "_") || strings.Contains(raw, "-") || strings.Contains(raw, "AKIA")
+		return strings.Contains(raw, "_") || strings.Contains(raw, "-") ||
+			strings.Contains(raw, "AKIA") || strings.Contains(raw, "ASIA") || strings.Contains(raw, "AIza")
 	}, whole(reToken)},
 	{func(raw, _ string) bool { return strings.Contains(raw, "@") }, group(reURLUser, 1)},
 	{func(raw, _ string) bool { return strings.Contains(raw, "@") }, group(reBareUser, 1)},

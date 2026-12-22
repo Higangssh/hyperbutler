@@ -91,7 +91,8 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...   # version pinned in ci.y
   `fuzz-crashers` artifact.
 - `golangci-lint` with the v2 config in `.golangci.yml`, including its formatter check
 - `govulncheck ./...`
-- on `ubuntu-latest`: `go test -race ./guest/...` for the Linux-only guest packages
+- on `ubuntu-latest`: `go test -race` for the Linux-only guest packages (`./guest/...`) and
+  the guest scripts of sandbox tasks (`./internal/sandbox/task`)
 - on `ubuntu-latest`: the canonical guest image build (`guest-image.yml`), the same one
   the release uses. It runs in a digest-pinned Alpine container, checks every input
   against its pin and every Alpine package's signature, and uploads the `guest-image`

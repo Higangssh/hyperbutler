@@ -33,6 +33,17 @@ func TestString(t *testing.T) {
 		{"jwt eyJhbGciOiJIUzI1.eyJzdWIiOiIx.c2lnbmF0dXJl end", "jwt [REDACTED] end"},
 		{"use ghp_0123456789abcdefghijABCDEFGHIJ now", "use [REDACTED] now"},
 		{"AKIAABCDEFGHIJKLMNOP", "[REDACTED]"},
+		{"ASIAABCDEFGHIJKLMNOP", "[REDACTED]"},
+		// In two pieces, so that no secret scanner takes these for real ones.
+		{"use sk-ant-" + "api03-abcdefghij_KLMNOPQRST-0123 now", "use [REDACTED] now"},
+		{"key: sk-proj-" + "abcdefghijKLMNOPQRST0123", "key: [REDACTED]"},
+		{"sk-" + "abcdefghijKLMNOPQRST0123", "[REDACTED]"},
+		{"AIza" + "abcdefghijKLMNOPQRST012345678901234", "[REDACTED]"},
+		{"sk_live_" + "abcdefghijKLMNOPQRST0123", "[REDACTED]"},
+		{"npm_" + "abcdefghijklmnopqrstuvwxyz0123456789", "[REDACTED]"},
+		{"hf_" + "abcdefghijklmnopqrstuvwxyz01234567", "[REDACTED]"},
+		{"gsk_" + "abcdefghijKLMNOPQRST0123", "[REDACTED]"},
+		{"xai-" + "abcdefghijKLMNOPQRST0123", "[REDACTED]"},
 		// M-1: quoting, spacing and flag spellings.
 		{`password='` + s3 + `' x`, `password='[REDACTED]' x`},
 		{`export DOCKER_PASSWORD='` + s3 + `'`, `export DOCKER_PASSWORD='[REDACTED]'`},
@@ -58,6 +69,7 @@ func TestString(t *testing.T) {
 		{`mail bob@example.com at 10:30`, `mail bob@example.com at 10:30`},
 		{`npipe:////./pipe/docker_engine_hyperbutler`, `npipe:////./pipe/docker_engine_hyperbutler`},
 		{"authorization failed", "authorization failed"},
+		{"/disk-0123456789abcdefghij/task-sk-short", "/disk-0123456789abcdefghij/task-sk-short"},
 	} {
 		if got := String(tc.in); got != tc.want {
 			t.Errorf("String(%q)\n got %q\nwant %q", tc.in, got, tc.want)

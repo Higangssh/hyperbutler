@@ -222,7 +222,8 @@ returns 4, the document is still printed.
   `dir`, `running`, `kept`, `mode`, `memoryMB` and `created`. Each entry of `skipped` has `path`
   and `reason`.
 - `command` has gone through the redaction of `hyperbutler diagnose`, argument by argument, and
-  the argument after a flag that names a secret is left out whole.
+  the argument after a flag that names a secret is left out whole. So are the password in
+  `-u USER:PASSWORD` and the value of `--key` if it looks like a key.
 - `ended` is absent while the task runs, and when nobody saw the end. `outputBytes` counts all
   output, `outputDropped` what is no longer kept or could not be written. `outputGap` says that
   output may be missing or repeated where the manager had to connect again.
@@ -269,8 +270,11 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
   the network is cut. Closing the shared connection instead was rejected. It would end every
   session of the user, and end none sooner: the broker frees a closed connection's VMs under the
   same per-user lock that the stuck call holds.
-- The limit counts seconds the PC was awake: a one-second tick adds at most 5 s, as the
-  free-space guard counts its own ticks. A night of sleep does not use up a limit.
+- The limit counts seconds the PC was awake. The manager looks at the clock once a second. If more
+  than 5 s passed since the last look, the PC slept, and that counts as one second. A night of
+  sleep does not use up a limit. In Modern Standby, Windows lets programs run for a moment again
+  and again, and each time costs a second or a little more: about 16 minutes for eight hours with
+  a wake every 30 s.
 
 #### Recording
 
@@ -293,6 +297,9 @@ The manager starts a terminal with ID `task-N`, 200 by 50, and this program:
 - If the guest does not answer for two awake minutes (`unreachable`), the manager ends the VM as
   for the limit.
 - A full host disk does not stop the task. What could not be written counts as dropped.
+- When the task has ended, the manager waits until the queue is on disk. If its own time is up
+  first, at a sign-out for example, it goes on for up to 2 s, as long as no write fails. Only what
+  the disk did not take by then counts as dropped.
 
 #### State on disk
 
@@ -306,8 +313,15 @@ In the private `sandbox` folder, next to the session's record:
 - The files are flat, and none ends in `.json`. The store reads every `.json` file there as a
   session record, and one it cannot read stops the clean-up of leftover disks. `uninstall`
   removes plain files only, so it needs no change.
-- The redaction is a net, not a guarantee. The docs say to pass a secret with `--env` and never in
-  the command, which stays on disk as long as the task.
+- A virus scanner or a reader can hold the old record open, and Windows then refuses the rename.
+  The manager tries again for 5 s. If the record of a task's end still cannot be saved, it tries
+  again every minute for as long as it runs.
+- An output segment that is too old but held open is deleted at a later write, at the end of the
+  recording, or when the next manager opens the output. File names are compared without regard to
+  case, as Windows does.
+- The redaction is a net, not a guarantee. It knows the published prefixes of common keys, those
+  of the large model providers too. The docs say to pass a secret with `--env` and never in the
+  command, which stays on disk as long as the task.
 - The newest 10 ended tasks of a session are kept, so a session's tasks take at most about 180
   MiB.
 - `rm` deletes the task files before the session's record (REQ-SBX-008). At its start the
@@ -378,9 +392,10 @@ In the private `sandbox` folder, next to the session's record:
     manager in a job; the policy set while a session runs; a second task refused;
   - no variable value in any file, and no token-shaped argument in any file or output; nothing left
     after `rm`.
-- Fuzz targets for the task record, the replay overlap and the text cleaning, with
-  `FUZZ_MIN_TARGETS` raised by three. A Linux test runs both scripts on real processes: a read
-  from `/dev/tty` must fail within a second, and a program ended by signal n must give 128+n.
+- Fuzz targets for the task record, its file names, the replay overlap and the text cleaning, with
+  `FUZZ_MIN_TARGETS` raised by one for each. A Linux test runs both scripts on real processes: a read
+  from `/dev/tty` must fail within a second, and a program ended by signal n must give 128+n. The
+  stop script runs under dash and busybox, and CI fails if either is missing.
 - By hand in a real VM before the release: two agents' non-interactive modes; a closed terminal;
   sleep for 10 minutes and for a night; sign-out; an upgrade from 0.4; a soak of a few hundred
   short tasks. Whether Hyper-V sockets survive a long sleep is unknown today ([usage
@@ -586,7 +601,7 @@ Accepted from the start:
 | ID | Requirement | Acceptance criterion (how measured) | Pri |
 |---|---|---|---|
 | REQ-SBX-011 | A task outlives the command that started it. | After the CLI's process and its console are gone, a 30 minute task ends with its exit code, and its output is byte-identical up to 16 MiB if the connection held (VM test). After a broken connection it is byte-identical below 64 KiB, and above that `outputGap` is set. After a manager kill, a sign-out and an upgrade, the task reads `interrupted` with the right reason, was not started again, and `start` and `diff` show its work (unit and manual tests). | P1 |
-| REQ-SBX-012 | The time limit is enforced by the host. | With a guest that ignores the shutdown request, the session's network is cut within 5 s of the limit, whether or not the broker answers. The VM is gone within 60 s of the limit, or of the broker's next answer if it was silent, also while a review reads from it or another session runs; until then the task does not read as ended. The session's disk stays. Eight hours of sleep use up at most 5 s of the limit (unit test with an injected clock and a silent broker, `-race`; VM test). | P1 |
+| REQ-SBX-012 | The time limit is enforced by the host. | With a guest that ignores the shutdown request, the session's network is cut within 5 s of the limit, whether or not the broker answers. The VM is gone within 60 s of the limit, or of the broker's next answer if it was silent, also while a review reads from it or another session runs; until then the task does not read as ended. The session's disk stays. Eight hours of sleep use up at most 5 s of the limit, or 16 minutes if the PC wakes for a moment every 30 s (unit test with an injected clock and a silent broker, `-race`; VM test). | P1 |
 | REQ-SBX-013 | `apply` writes only what its caller could have read. | After a `diff` in a console, neither a refused `stop` or `rm`, a `diff --stat`, a `diff` into a pipe or a file, a `diff --json`, nor an MCP read changes the bytes that a plain `apply` writes, with `--all` or `--path`; a replaced review ID writes nothing (unit tests, each failing before the change). | P1 |
 | REQ-SBX-014 | A program can run and judge a task without reading prose. | Every `sandbox` command except the terminals, `install` and `task logs` takes `--json` with pinned field names, prints one document on success and asks nothing. `apply` and `commits` on a session that MCP made refuse with code 1 instead (REQ-SBX-016). `run --detach` and `task start` return the same code however soon the task ends; `task wait` returns 0, 3 and 4 as documented for one and for several tasks (unit tests). | P1 |
 | REQ-SBX-015 | The record names the source of each fact. | Every field is under the host's or the session's part; every name reached or refused in `dev` and `locked` is there or counted as left out; no variable value, and no argument in a form the redaction knows, is in any file hyperbutler writes about the task, except in output the session printed (unit test with a hostile fake guest). | P1 |

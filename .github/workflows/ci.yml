@@ -87,7 +87,8 @@ jobs:
 
   # The guest daemons are Linux binaries whose goroutine code lives in _linux.go files,
   # which the Windows job only vets. Running their tests on Linux puts that code under
-  # the race detector and goleak (ADR 0003, guardrail 1). No hypervisor is needed.
+  # the race detector and goleak (ADR 0003, guardrail 1). No hypervisor is needed. The
+  # scripts that internal/sandbox/task sends to the guest run here on real processes.
   test-linux:
     name: guest test -race (linux)
     runs-on: ubuntu-latest
@@ -108,10 +109,14 @@ jobs:
             go.mod
             go.sum
 
-      - name: go test -race ./guest/...
+      # The stop script must work in both. Its tests fail here if one is missing.
+      - name: Install the shells of the guest script tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends busybox dash
+
+      - name: go test -race ./guest/... ./internal/sandbox/task
         env:
           CGO_ENABLED: "1"
-        run: go test -race -count=1 ./guest/... ./internal/leaktest/...
+        run: go test -race -count=1 ./guest/... ./internal/leaktest/... ./internal/sandbox/task
 
   # The canonical guest image build (ADR 0005), the same one release.yml runs, so a
   # change that breaks it fails here and not on the tag. Strict, like a release: every
@@ -162,7 +167,7 @@ jobs:
         env:
           FUZZTIME: 10s
           # Raise it whenever a Fuzz target is added (also in fuzz-weekly.yml).
-          FUZZ_MIN_TARGETS: "111"
+          FUZZ_MIN_TARGETS: "115"
         run: ./scripts/ci/fuzz-all.ps1
 
       - name: Upload crashing inputs
