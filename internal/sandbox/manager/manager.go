@@ -18,6 +18,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -766,12 +767,29 @@ func (m *Manager) changesLocked(ctx context.Context, s *sess) ([]session.Item, e
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+	// A change of letter case is one file here and two changes there: a deletion and an
+	// addition. To drop either as already done, the file has to have the new name here, or
+	// the other one is listed alone and deletes the file.
+	gone, written := map[string]bool{}, map[string]string{}
+	for _, it := range items {
+		if it.Change.Delete {
+			gone[review.FoldKey(it.Path)] = true
+		} else {
+			written[review.FoldKey(it.Path)] = it.Path
+		}
+	}
+	names := map[string]map[string]bool{}
 	kept := items[:0]
 	for _, it := range items {
 		if it.Refused == "" {
 			host, ok := hostFile(root, it.Path)
+			to, respelled := written[review.FoldKey(it.Path)]
+			respelled = respelled && gone[review.FoldKey(it.Path)]
 			switch {
 			case it.Change.Delete && !ok:
+				continue
+			case respelled && !spelledHere(root, to, names):
+			case respelled && it.Change.Delete:
 				continue
 			case !it.Change.Delete && ok && bytes.Equal(host, it.Change.Data):
 				continue
@@ -780,6 +798,31 @@ func (m *Manager) changesLocked(ctx context.Context, s *sess) ([]session.Item, e
 		kept = append(kept, it)
 	}
 	return kept, nil
+}
+
+// spelledHere reports whether p exists here in just this spelling. names holds the folders
+// read so far.
+func spelledHere(root *os.Root, p string, names map[string]map[string]bool) bool {
+	dir := "."
+	for seg := range strings.SplitSeq(p, "/") {
+		have, ok := names[dir]
+		if !ok {
+			have = map[string]bool{}
+			if f, err := root.Open(filepath.FromSlash(dir)); err == nil {
+				list, _ := f.Readdirnames(-1)
+				_ = f.Close()
+				for _, n := range list {
+					have[n] = true
+				}
+			}
+			names[dir] = have
+		}
+		if !have[seg] {
+			return false
+		}
+		dir = path.Join(dir, seg)
+	}
+	return true
 }
 
 // hostFile reads a project file for comparison, not following a link out of the project.
@@ -868,7 +911,14 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 	}
 	var r Reply
 	var changes []apply.Change
+	written := map[string]string{}
 	for _, it := range s.items {
+		if !it.Change.Delete {
+			written[review.FoldKey(it.Path)] = it.Shown
+		}
+	}
+	for _, it := range s.items {
+		other, respelled := written[review.FoldKey(it.Path)]
 		named := want[review.Escape(it.Path)]
 		delete(want, review.Escape(it.Path))
 		switch {
@@ -880,6 +930,9 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 		case it.Risk != "" && !named:
 			// Each of these can run code later: --all does not take them.
 			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: it can run code or redirect a tool (" + string(it.Risk) + "); name it with --path after reading it"})
+		case !named && it.Change.Delete && respelled:
+			// On its own this deletes the file, and its new name may be held back below.
+			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: the session has it as " + other + ", which is the same name for Windows; rename it here yourself if you want that"})
 		case !named && !s.shown[it.Path]:
 			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: the review did not show all of it; name it with --path"})
 		default:
