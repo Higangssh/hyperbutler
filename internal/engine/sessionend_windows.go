@@ -14,10 +14,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The engine runs detached, without a console, so it never sees CTRL_LOGOFF_EVENT or
-// CTRL_SHUTDOWN_EVENT. Without this, signing out or shutting Windows down would kill it
-// and its VM mid-write. A hidden top-level window receives WM_QUERYENDSESSION and
-// WM_ENDSESSION instead (message-only windows do not get these broadcasts).
+// The engine and the sandbox manager run detached, without a console, so they never see
+// CTRL_LOGOFF_EVENT or CTRL_SHUTDOWN_EVENT. Without this, signing out or shutting Windows
+// down would kill them and their VMs mid-write. A hidden top-level window receives
+// WM_QUERYENDSESSION and WM_ENDSESSION instead (message-only windows do not get these
+// broadcasts).
 //
 // WM_QUERYENDSESSION only asks: another application may veto it, and the Restart Manager
 // (installers, updaters) sends it too, with ENDSESSION_CLOSEAPP. So the query returns
@@ -89,7 +90,7 @@ type msg struct {
 // sessionWatch is the hidden window.
 type sessionWatch struct {
 	hwnd windows.HWND
-	stop func(why string)
+	stop func(why string, windows bool)
 	done <-chan struct{}
 	quit chan struct{}
 }
@@ -115,7 +116,7 @@ func sessionEndWhy(lp uintptr) string {
 	var why string
 	switch {
 	case lp&endSessionCloseApp != 0:
-		why = "an installer or updater (Restart Manager) closes the engine"
+		why = "an installer or updater (Restart Manager) closes hyperbutler"
 	case lp&endSessionLogoff != 0:
 		why = "sign-out"
 	default:
@@ -142,7 +143,7 @@ func sessionWndProc(hwnd windows.HWND, m uint32, wp, lp uintptr) uintptr {
 			// Shown on the blocking screen while this handler waits for the stop.
 			reason, _ := windows.UTF16PtrFromString("Stopping the hyperbutler VM")
 			procShutdownBlockReasonCreate.Call(uintptr(hwnd), uintptr(unsafe.Pointer(reason)))
-			w.stop(sessionEndWhy(lp))
+			w.stop(sessionEndWhy(lp), lp&endSessionCloseApp == 0)
 			select {
 			case <-w.done:
 			case <-time.After(endSessionWait):
@@ -162,11 +163,12 @@ func sessionWndProc(hwnd windows.HWND, m uint32, wp, lp uintptr) uintptr {
 }
 
 // WatchSessionEnd calls stop (which must not block) when the user signs out, Windows
-// shuts down or the Restart Manager closes the engine, with a short description of
-// which, and holds the session end until done is closed or endSessionWait passes. A
-// session end that is queried and then canceled calls nothing.
+// shuts down or the Restart Manager closes this process, with a short description of
+// which, and whether Windows itself ends the session. It holds the session end until done is
+// closed or endSessionWait passes. A session end that is queried and then canceled calls
+// nothing.
 // The returned function removes the window.
-func WatchSessionEnd(stop func(why string), done <-chan struct{}) (func(), error) {
+func WatchSessionEnd(stop func(why string, windows bool), done <-chan struct{}) (func(), error) {
 	if err := modUser32.Load(); err != nil {
 		return nil, err
 	}

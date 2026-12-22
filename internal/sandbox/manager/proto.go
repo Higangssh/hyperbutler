@@ -41,8 +41,14 @@ const (
 	OpAllow       Op = "allow"
 	OpBlocked     Op = "blocked"
 	OpTerm        Op = "term"
-	OpPing        Op = "ping"
-	// OpQuit ends the manager and every running session (uninstall).
+	// OpPing says which manager this is. The connection then takes one more request, and the
+	// manager does not end by itself before that.
+	OpPing Op = "ping"
+	// OpQuitIfIdle ends the manager, unless a session runs or it serves another client: then
+	// the reply is an error with the running Sessions, and the connection takes one more
+	// request.
+	OpQuitIfIdle Op = "quit-if-idle"
+	// OpQuit ends the manager and every running session (uninstall, an upgrade).
 	OpQuit Op = "quit"
 
 	// Background tasks (ADR 0014). They are no fields of the requests above: an older manager
@@ -63,6 +69,20 @@ const (
 	// OpTaskStop ends a task's program and leaves the session.
 	OpTaskStop Op = "task-stop"
 )
+
+// Protocol is the number that this manager answers a ping with. It goes up when a request is
+// added: a manager refuses one that it does not know, and ignores a field that it does not
+// know. The manager of v0.4 gives none, which reads as 0.
+const Protocol = 1
+
+// needs is the lowest protocol of a manager that knows the request.
+func (op Op) needs() int {
+	switch op {
+	case OpApplyReview, OpQuitIfIdle, OpTaskRun, OpTaskStart, OpTaskList, OpTaskGet, OpTaskOutput, OpTaskStop:
+		return 1
+	}
+	return 0
+}
 
 // Request is one JSON line from the client.
 type Request struct {
@@ -111,6 +131,10 @@ type Request struct {
 
 	// OpTaskRun and OpTaskStart: the task's time limit, 0 for none.
 	LimitSeconds int64 `json:"limitSeconds,omitempty"`
+	// AllowSleep lets the PC go to sleep while the task runs. Without a limit it always may.
+	AllowSleep bool `json:"allowSleep,omitempty"`
+	// AcceptJobBound starts the task even if the manager is JobBound.
+	AcceptJobBound bool `json:"acceptJobBound,omitempty"`
 
 	// OpTaskGet, OpTaskOutput and OpTaskStop: the task's number, 0 for the newest.
 	Task int `json:"task,omitempty"`
@@ -126,11 +150,16 @@ type Reply struct {
 	Progress string `json:"progress,omitempty"`
 	Error    string `json:"error,omitempty"`
 
-	Session  *Info     `json:"session,omitempty"` // OpRun, OpStart
-	Sessions []Info    `json:"sessions,omitempty"`
-	Skipped  []Skipped `json:"skipped,omitempty"` // OpRun
-	Files    int       `json:"files,omitempty"`   // OpRun
-	Bytes    int64     `json:"bytes,omitempty"`   // OpRun
+	Protocol int `json:"protocol,omitempty"` // OpPing
+	// JobBound (OpPing) says that the manager is in a job object that did not let it go, so it
+	// can end with the program that started it.
+	JobBound bool `json:"jobBound,omitempty"`
+
+	Session  *Info     `json:"session,omitempty"`  // OpRun, OpStart
+	Sessions []Info    `json:"sessions,omitempty"` // OpList, OpQuitIfIdle
+	Skipped  []Skipped `json:"skipped,omitempty"`  // OpRun
+	Files    int       `json:"files,omitempty"`    // OpRun
+	Bytes    int64     `json:"bytes,omitempty"`    // OpRun
 
 	Items    []DiffItem `json:"items,omitempty"`    // OpDiff
 	Review   string     `json:"review,omitempty"`   // OpDiff: the review's ID; none for StatOnly

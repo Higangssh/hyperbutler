@@ -142,6 +142,12 @@
     <SetProperty Id="WixQuietExec64CmdLine" Value="&quot;[INSTALLFOLDER]hyperbutler.exe&quot; stop"
                  Before="HbStopEngine" Sequence="execute" />
     <CustomAction Id="HbStopEngine" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec64" Execute="immediate" Return="ignore" />
+    <!-- The same for the user's agent sandbox sessions, which run apart from the engine
+         (ADR 0014): their VMs shut down in order, and their disks and records stay. A
+         version that has no `sandbox quit` refuses it. -->
+    <SetProperty Action="HbStopSandboxCmd" Id="WixQuietExec64CmdLine" Value="&quot;[INSTALLFOLDER]hyperbutler.exe&quot; sandbox quit"
+                 Before="HbStopSandbox" Sequence="execute" />
+    <CustomAction Id="HbStopSandbox" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec64" Execute="immediate" Return="ignore" />
 
     <!-- The HCS access broker service (ADR 0004, Installer (M4)), as SYSTEM. install is
          idempotent: it leaves a running service of this executable alone (a repair must
@@ -223,6 +229,7 @@
     <InstallExecuteSequence>
       <Custom Action="HbRefuseUninstallSandbox" Before="HbStopEngine" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND HBSANDBOXPRODUCT AND NOT IGNORESANDBOX" />
       <Custom Action="HbStopEngine" Before="InstallValidate" Condition="REMOVE~=&quot;ALL&quot; OR WIX_UPGRADE_DETECTED" />
+      <Custom Action="HbStopSandbox" After="HbStopEngine" Condition="REMOVE~=&quot;ALL&quot; OR WIX_UPGRADE_DETECTED" />
       <!-- Uninstall, and the removal of the old product in an upgrade. -->
       <Custom Action="HbBrokerUninstallRollback" Before="HbBrokerUninstall" Condition="REMOVE~=&quot;ALL&quot;" />
       <Custom Action="HbBrokerUninstall" Before="HbRemoveHyperVAdmin" Condition="REMOVE~=&quot;ALL&quot;" />

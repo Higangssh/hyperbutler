@@ -47,9 +47,11 @@ removes them and everything else hyperbutler created, before you uninstall the M
 
 Before an upgrade or uninstall replaces or removes files, the installer runs `hyperbutler
 stop` for you, so a running engine shuts its VM down cleanly. That can take up to about a
-minute. Then it stops and removes the broker service (an upgrade installs the new one
-after the new files), which ends the VMs of other users signed in at the same time
-(they see HB-VM-004 and start again).
+minute. It ends your running agent sandbox sessions the same way (`hyperbutler sandbox
+quit`, once the installed version has that command): their disks stay, `hyperbutler sandbox
+start` runs them again, and a background task in one reads `interrupted`. Then it stops and
+removes the broker service (an upgrade installs the new one after the new files), which ends
+the VMs of other users signed in at the same time (they see HB-VM-004 and start again).
 
 The installer does not use Windows' Restart Manager, so an upgrade does not ask you to
 close "hyperbutler broker" (`MSIRESTARTMANAGERCONTROL`, 2026-11-04). The old product's

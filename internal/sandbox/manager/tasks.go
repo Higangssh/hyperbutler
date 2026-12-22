@@ -195,6 +195,21 @@ func checkTask(req *Request) error {
 	return err
 }
 
+// checkJob refuses a task that the end of some other program could end, unless the client
+// accepts that. A warning would not do: that program may be one whose messages nobody reads.
+func (m *Manager) checkJob(req *Request) error {
+	if req.AcceptJobBound || !m.host.JobBound() {
+		return nil
+	}
+	first := ""
+	for _, s := range m.list().Sessions {
+		if s.Running {
+			first += "`hyperbutler sandbox stop " + s.Name + "`, then "
+		}
+	}
+	return fmt.Errorf("the sandbox manager runs inside a job object of the program that started it, whose end can end the task; run %s`hyperbutler sandbox ls` in an ordinary terminal, and then this again, or accept it with --accept-job-bound", first)
+}
+
 // startTask makes a task and sends its command from another goroutine. The caller holds s.mu
 // and has found s.vm.
 func (m *Manager) startTask(s *sess, req *Request) (*taskRun, error) {
@@ -234,6 +249,12 @@ func (m *Manager) startTask(s *sess, req *Request) (*taskRun, error) {
 	t.wg.Go(func() { t.follow(start) })
 	t.wg.Go(t.watch)
 	t.wg.Go(t.keep)
+	if req.LimitSeconds > 0 && !req.AllowSleep {
+		t.wg.Go(t.keepAwake)
+	}
+	if why := m.ending(); why != "" {
+		s.tasks.ending(why) // Close may have looked before the task was there
+	}
 	return t, nil
 }
 
@@ -269,6 +290,9 @@ func (m *Manager) taskRun(ctx context.Context, req *Request, progress func(strin
 	if err := checkTask(req); err != nil {
 		return Reply{}, err
 	}
+	if err := m.checkJob(req); err != nil {
+		return Reply{}, err
+	}
 	req.Kept = true
 	r, err := m.run(ctx, req, progress)
 	if err != nil {
@@ -287,6 +311,9 @@ func (m *Manager) taskRun(ctx context.Context, req *Request, progress func(strin
 
 func (m *Manager) taskStart(ctx context.Context, s *sess, req *Request) (Reply, error) {
 	if err := checkTask(req); err != nil {
+		return Reply{}, err
+	}
+	if err := m.checkJob(req); err != nil {
 		return Reply{}, err
 	}
 	s.mu.Lock()
@@ -653,6 +680,17 @@ func (t *taskRun) watch() {
 		}
 		t.mu.Unlock()
 	}
+}
+
+// keepAwake keeps the PC awake until the task has ended.
+func (t *taskRun) keepAwake() {
+	release, err := t.m.host.KeepAwake(fmt.Sprintf("hyperbutler: the sandbox task %s/%d runs", t.rec.Session, t.rec.Task))
+	if err != nil {
+		t.m.log.Warn("the PC may go to sleep while a task runs", "session", t.rec.Session, "task", t.rec.Task, "err", err)
+		return
+	}
+	defer release()
+	<-t.ended
 }
 
 // kill ends the task with its VM. It asks nothing of the guest that matters, and does not wait

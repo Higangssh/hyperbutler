@@ -37,7 +37,7 @@ func hasShutdownBlockReason(t *testing.T) bool {
 func TestWatchSessionEnd(t *testing.T) {
 	var stops atomic.Int32
 	done := make(chan struct{})
-	unwatch, err := WatchSessionEnd(func(string) { stops.Add(1) }, done)
+	unwatch, err := WatchSessionEnd(func(string, bool) { stops.Add(1) }, done)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,9 +106,10 @@ func TestWatchSessionEndMessages(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var stops atomic.Int32
+			var byWindows atomic.Bool
 			done := make(chan struct{})
 			close(done) // the stop finishes at once; this test is about whether it starts
-			unwatch, err := WatchSessionEnd(func(string) { stops.Add(1) }, done)
+			unwatch, err := WatchSessionEnd(func(_ string, w bool) { stops.Add(1); byWindows.Store(w) }, done)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -133,6 +134,9 @@ func TestWatchSessionEndMessages(t *testing.T) {
 			}
 			if n := stops.Load(); n != c.stops {
 				t.Fatalf("stop called %d times, want %d", n, c.stops)
+			}
+			if want := c.stops > 0 && c.steps[len(c.steps)-1].lp&endSessionCloseApp == 0; byWindows.Load() != want {
+				t.Fatalf("Windows ends the session: %v, want %v", !want, want)
 			}
 		})
 	}
@@ -169,7 +173,7 @@ func TestSessionEndWhy(t *testing.T) {
 	for lp, want := range map[uintptr]string{
 		0:                                     "shutdown or restart",
 		endSessionLogoff:                      "sign-out",
-		endSessionCloseApp:                    "an installer or updater (Restart Manager) closes the engine",
+		endSessionCloseApp:                    "an installer or updater (Restart Manager) closes hyperbutler",
 		endSessionCritical:                    "shutdown or restart, forced",
 		endSessionCritical | endSessionLogoff: "sign-out, forced",
 	} {

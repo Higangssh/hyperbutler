@@ -13,6 +13,9 @@ import (
 // wxsCustom is one <Custom> of the MSI's InstallExecuteSequence, with its <CustomAction>.
 type wxsCustom struct {
 	condition, execute, ret, impersonate string
+	before, after                        string
+	// value is what a <SetProperty> sets, by the name of its action, or of its property.
+	value string
 }
 
 // readWXS reads dist/msi/hyperbutler.wxs: every scheduled custom action, the MajorUpgrade
@@ -69,7 +72,14 @@ func readWXS(t *testing.T) (map[string]*wxsCustom, string, map[string]bool) {
 			inTest := len(block) > 0 && block[len(block)-1] == "test"
 			switch tok.Name.Local {
 			case "Custom":
-				get(attr("Action")).condition = attr("Condition")
+				c := get(attr("Action"))
+				c.condition, c.before, c.after = attr("Condition"), attr("Before"), attr("After")
+			case "SetProperty":
+				id := attr("Action")
+				if id == "" {
+					id = "Set" + attr("Id")
+				}
+				actions[id] = &wxsCustom{value: attr("Id") + "=" + attr("Value"), before: attr("Before")}
 			case "CustomAction":
 				c := get(attr("Id"))
 				c.execute, c.ret, c.impersonate = attr("Execute"), attr("Return"), attr("Impersonate")
@@ -161,6 +171,20 @@ func TestMSISequence(t *testing.T) {
 		c := actions[id]
 		if c == nil || c.condition != w.cond || c.ret != w.ret || c.execute != "deferred" || c.impersonate != "no" {
 			t.Errorf("%s: %+v, want condition %q, Return %q, deferred as SYSTEM", id, c, w.cond, w.ret)
+		}
+	}
+	// The user's engine and sandbox sessions stop before anything changes, as that user.
+	for id, c := range map[string]struct{ set, cmd, before, after string }{
+		"HbStopEngine":  {"SetWixQuietExec64CmdLine", "stop", "InstallValidate", ""},
+		"HbStopSandbox": {"HbStopSandboxCmd", "sandbox quit", "", "HbStopEngine"},
+	} {
+		got, set := actions[id], actions[c.set]
+		if got == nil || got.condition != `REMOVE~="ALL" OR WIX_UPGRADE_DETECTED` || got.execute != "immediate" || got.ret != "ignore" ||
+			got.impersonate != "" || got.before != c.before || got.after != c.after {
+			t.Errorf("%s: %+v", id, got)
+		}
+		if want := `WixQuietExec64CmdLine="[INSTALLFOLDER]hyperbutler.exe" ` + c.cmd; set == nil || set.value != want || set.before != id {
+			t.Errorf("%s: %+v, want %s", c.set, set, want)
 		}
 	}
 	for _, id := range []string{"HbBrokerInstallRollback", "HbBrokerUninstallRollback"} {

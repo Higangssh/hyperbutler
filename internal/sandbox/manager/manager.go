@@ -50,8 +50,13 @@ const (
 	shutdownWait = 20 * time.Second
 	// Only the broker can end a VM, and it may not answer: it is asked every askAgain, and
 	// `stop` gives up after endWait.
-	askAgain   = time.Second
-	endWait    = 90 * time.Second
+	askAgain = time.Second
+	endWait  = 90 * time.Second
+	// closeGuest is how long a guest may take to shut down when the manager ends, and closeWait
+	// how long the VM may take in all. A task's end is saved after that, within the 20 s of a
+	// sign-out.
+	closeGuest = 8 * time.Second
+	closeWait  = 12 * time.Second
 	reviewWait = 10 * time.Minute
 	copyWait   = 30 * time.Minute
 	// maxBundleOut bounds the commits a session sends back.
@@ -111,8 +116,16 @@ type BootRequest struct {
 	Egress         netstack.Egress
 }
 
-// Host is what the manager needs of the machine: VMs and their disks.
+// Host is what the manager needs of the machine: VMs and their disks, and what it says about
+// this process.
 type Host interface {
+	// Disabled is the error for a new session or task while the machine's policy has turned
+	// sandboxes off. It reads the policy each time.
+	Disabled() error
+	// JobBound reports whether this process can end with a job object that it could not leave.
+	JobBound() bool
+	// KeepAwake keeps the PC from going to sleep by itself until release is called.
+	KeepAwake(why string) (release func(), err error)
 	Boot(ctx context.Context, r BootRequest) (VM, error)
 	CreateDisk(slot uint8, size uint64) (metadataBytes uint64, err error)
 	RemoveDisk(slot uint8) error
@@ -137,17 +150,20 @@ type Manager struct {
 	lastBusy time.Time
 	// active counts clients being served; the manager does not end under one.
 	active int
-	// quit, if set, ends the manager (OpQuit).
+	// quit, if set, ends Run.
 	quit context.CancelFunc
+	// closing is set once the manager ends, to what its tasks then ended of. It takes no new
+	// request from then on.
+	closing task.Reason
 }
 
 // sess is one session. mu serializes what changes it: booting, reviewing, applying,
-// stopping. Reads for a listing take only Manager.mu and running.
+// stopping. Reads for a listing, and the manager's end, take only Manager.mu and live.
 type sess struct {
-	rec     *Record
-	running atomic.Bool
-	terms   atomic.Uint32
-	tasks   taskList
+	rec   *Record
+	live  atomic.Pointer[runningVM] // vm, for those without mu
+	terms atomic.Uint32
+	tasks taskList
 
 	mu     sync.Mutex
 	vm     *runningVM
@@ -233,7 +249,7 @@ func (m *Manager) IdleSince() time.Time {
 		return time.Time{}
 	}
 	for _, s := range m.sessions {
-		if s.running.Load() {
+		if s.live.Load() != nil {
 			m.lastBusy = time.Now()
 			return time.Time{}
 		}
@@ -241,29 +257,108 @@ func (m *Manager) IdleSince() time.Time {
 	return m.lastBusy
 }
 
-// Close ends every running session, in order if the guest answers soon; their disks and
-// records stay. It returns when the tasks' ends are saved, or cannot be.
+// End makes Run end every session and return. why is what their tasks ended of.
+func (m *Manager) End(why task.Reason) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.end(why)
+}
+
+// end is End for a caller that holds m.mu. The first reason stays.
+func (m *Manager) end(why task.Reason) {
+	if m.closing == "" {
+		m.closing = why
+	}
+	if m.quit != nil {
+		m.quit()
+	}
+}
+
+// ending returns why the manager ends, or "" if it does not.
+func (m *Manager) ending() task.Reason {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closing
+}
+
+// quitIfIdle ends the manager if no session runs and it serves only this many clients. A
+// session that is just starting has its client. The decision and the end of all new requests
+// are one step, so no session starts in between.
+func (m *Manager) quitIfIdle(clients int) (Reply, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var r Reply
+	var names []string
+	for name, s := range m.sessions {
+		if s.live.Load() != nil {
+			r.Sessions = append(r.Sessions, info(s))
+			names = append(names, name)
+		}
+	}
+	if len(names) > 0 {
+		sort.Strings(names)
+		return r, fmt.Errorf("sessions run: %s", strings.Join(names, ", "))
+	}
+	if m.active > clients {
+		return r, errors.New("another sandbox command is at work")
+	}
+	m.end(task.ManagerEnded)
+	return r, nil
+}
+
+// Close ends every running session side by side, in order if the guest answers soon; their
+// disks and records stay. It returns when the tasks' ends are saved, or cannot be.
+//
+// Windows holds a sign-out for 20 s at most. So this waits neither for a session's lock, which
+// a review can hold, nor for a broker that does not answer: the broker ends the VMs of a
+// process that is gone.
 func (m *Manager) Close() {
 	m.mu.Lock()
-	all := make([]*sess, 0, len(m.sessions))
+	m.end(task.ManagerEnded)
+	why := m.closing
+	var wg sync.WaitGroup
 	for _, s := range m.sessions {
-		all = append(all, s)
+		wg.Go(func() { m.closeSession(s, why) })
 	}
 	m.mu.Unlock()
-	for _, s := range all {
-		s.mu.Lock()
-		if s.vm != nil {
-			s.tasks.ending(task.ManagerEnded)
-			if askShutdown(context.Background(), s.vm) == nil {
+	wg.Wait()
+}
+
+func (m *Manager) closeSession(s *sess, why task.Reason) {
+	if vm := s.live.Load(); vm != nil {
+		s.tasks.ending(why)
+		asked := make(chan struct{})
+		go func() {
+			defer close(asked)
+			if askShutdown(vm.over, vm) == nil {
 				select {
-				case <-s.vm.Gone():
-				case <-time.After(5 * time.Second):
+				case <-vm.over.Done():
+				case <-time.After(closeGuest):
 				}
 			}
-			m.endVM(s)
+			_ = vm.Terminate()
+		}()
+		select {
+		case <-asked:
+		case <-time.After(closeWait):
+			m.log.Warn("a session's VM did not end in time", "session", s.rec.Name)
+			vm.letGo() // so its task ends now, and is saved
+			s.tasks.settle()
+			return // to release it would be one more wait for the same broker
 		}
-		s.mu.Unlock()
-		s.tasks.settle()
+		vm.letGo()
+	}
+	s.tasks.settle()
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		m.endVM(s)
+	}()
+	select {
+	case <-released:
+	case <-time.After(closeWait):
 	}
 }
 
@@ -282,15 +377,19 @@ func (m *Manager) find(name string) (*sess, error) {
 // client may be gone, waits for OpPrinted.
 func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string)) (Reply, error) {
 	switch req.Op {
-	case OpPing:
-		return Reply{}, nil
-	case OpQuit:
-		m.mu.Lock()
-		q := m.quit
-		m.mu.Unlock()
-		if q != nil {
-			defer q()
+	case OpRun, OpStart, OpTaskRun, OpTaskStart:
+		// The broker refuses a VM, but does not see a task in a session that runs.
+		if err := m.host.Disabled(); err != nil {
+			return Reply{}, err
 		}
+	}
+	switch req.Op {
+	case OpPing:
+		return Reply{Protocol: Protocol, JobBound: m.host.JobBound()}, nil
+	case OpQuitIfIdle:
+		return m.quitIfIdle(1)
+	case OpQuit:
+		m.End(task.ManagerEnded)
 		return Reply{}, nil
 	case OpRun:
 		return m.run(ctx, req, progress)
@@ -346,7 +445,7 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 
 func info(s *sess) Info {
 	r := s.rec
-	in := Info{Name: r.Name, Dir: r.Dir, Running: s.running.Load(), Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created}
+	in := Info{Name: r.Name, Dir: r.Dir, Running: s.live.Load() != nil, Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created}
 	if t := s.tasks.get(0); t != nil {
 		in.Task = t.record()
 	}
@@ -561,7 +660,7 @@ func (m *Manager) boot(ctx context.Context, s *sess, hook netstack.Egress) error
 	vm := &runningVM{VM: booted}
 	vm.over, vm.letGo = context.WithCancel(context.Background())
 	s.vm = vm
-	s.running.Store(true)
+	s.live.Store(vm)
 	s.terms.Store(0) // the guest's terminals went with its last boot
 	go func() {
 		select {
@@ -623,7 +722,7 @@ func (m *Manager) endVM(s *sess) {
 			<-t.ended
 		}
 	}
-	s.running.Store(false)
+	s.live.Store(nil)
 	s.console, s.other = nil, nil
 }
 
@@ -1359,9 +1458,11 @@ func (m *Manager) Term(ctx context.Context, req *Request) (net.Conn, string, err
 // terminalID is what Term names terminals.
 var terminalID = regexp.MustCompile(`^(main|sh-[1-9][0-9]{0,5})$`)
 
-// Serve answers one client on c: one request, and for OpTerm the terminal until either end
-// closes.
+// Serve answers one client on c: one request after any pings, and for OpTerm the terminal
+// until either end closes. A manager that ends hangs up without an answer, which tells the
+// client to wait for its end and start the next one.
 func (m *Manager) Serve(ctx context.Context, c net.Conn) {
+	defer func() { _ = c.Close() }()
 	m.mu.Lock()
 	m.active++
 	m.mu.Unlock()
@@ -1371,17 +1472,29 @@ func (m *Manager) Serve(ctx context.Context, c net.Conn) {
 		m.lastBusy = time.Now()
 		m.mu.Unlock()
 	}()
-	defer func() { _ = c.Close() }()
 	br := bufio.NewReaderSize(c, 64<<10)
-	line, err := readLine(br, maxRequest)
-	if err != nil {
-		return
-	}
-	var req Request
 	enc := json.NewEncoder(c)
-	if err := json.Unmarshal(line, &req); err != nil {
-		_ = enc.Encode(Reply{Error: "a bad request: " + err.Error()})
-		return
+	var req Request
+	for {
+		line, err := readLine(br, maxRequest)
+		if err != nil || m.ending() != "" {
+			return
+		}
+		req = Request{}
+		if err := json.Unmarshal(line, &req); err != nil {
+			_ = enc.Encode(Reply{Error: "a bad request: " + err.Error()})
+			return
+		}
+		if req.Op != OpPing && req.Op != OpQuitIfIdle {
+			break
+		}
+		r, err := m.Handle(ctx, &req, nil)
+		if err != nil {
+			r.Error = err.Error()
+		}
+		if enc.Encode(r) != nil || req.Op == OpQuitIfIdle && err == nil {
+			return
+		}
 	}
 	if req.Op == OpTerm {
 		g, id, err := m.Term(ctx, &req)

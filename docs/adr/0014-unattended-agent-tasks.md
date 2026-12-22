@@ -350,13 +350,21 @@ In the private `sandbox` folder, next to the session's record:
 - `task-get` and `task-output` can wait, for at most 25 s, and the client asks again. The
   manager does not notice a client that left, so an unbounded wait would keep it alive.
   `task-output` returns at most 256 KiB, from an offset.
-- `ping` now answers with a protocol number. A new CLI that gets none, or a lower one, has met an
+- `ping` now answers with a protocol number, and its connection takes one more request, so the
+  manager cannot end between the two. A new CLI that gets no number, or a lower one, has met an
   older manager. It sends `quit-if-idle`. The manager decides that under its own lock: it agrees
-  only if no session runs or is starting and no other request is open, and takes no new request
-  after that. If it refuses, the CLI fails and names the sessions to stop first. The error text
-  of an old manager cannot serve to recognize it: for a new name, it says "no such session".
+  only if no session runs or is starting and no other client is connected, and takes no new
+  request after that. If it refuses, the CLI goes on with it for the requests that it knows, or
+  nobody could stop its sessions. A request that it does not know fails, and the error names the
+  sessions to stop first. The error text of an old manager cannot serve to recognize it: for a
+  new name, it says "no such session".
 - The 0.4 manager knows only `ls` and an unconditional `quit`. For it alone, a session that starts
-  between the two is stopped. The new installer has normally ended that manager already.
+  between the two is stopped. An upgrade from 0.4 runs the installed 0.4 program, which has no
+  command to end its manager. That manager loses its sessions with the broker service, and the
+  next `sandbox` command replaces it.
+- A manager takes its pipe before it reads a record, and keeps it until its sessions are down and
+  their tasks saved. Two managers that start at once then do not take each other's running task
+  for a dead manager's, and the installer and `uninstall` know when it is done.
 - The manager reads the `DisableSandbox` policy itself at `run`, `start`, `task-run` and
   `task-start`. Today only the CLI and the broker do, and neither sees a new task in a session
   that already runs.
@@ -371,10 +379,10 @@ In the private `sandbox` folder, next to the session's record:
 | The task's program | `exited`; the session stays up, because a stopped one cannot be reviewed | `diff`, `apply`, `stop` |
 | The VM (crash, `sandbox stop`) | `interrupted` | `start`, then `diff` |
 | The manager (killed, crashed) | the broker ends the VM; the next manager marks it `interrupted`, `manager-ended` | the same; the guest's last seconds of writes may be lost |
-| Windows: sign-out, restart | the manager now watches for it as the engine does, and shuts all sessions down side by side within the 20 s it can hold | the same |
+| Windows: sign-out, restart | the manager now watches for it as the engine does, and shuts all sessions down side by side within the 20 s it can hold. A guest has 8 s and its VM 12 s in all; then the task's end is saved, whatever a review or the broker does | the same |
 | Windows: power cut | as for a killed manager | the same |
 | Windows: sleep | pauses with the PC, then the manager attaches again if it has to | nothing |
-| An MSI upgrade | the installer asks the manager to quit, as it stops the engine; `interrupted`, `manager-ended` | the same as a stopped session |
+| An MSI upgrade | the installer asks the manager to quit (`sandbox quit`, which no policy turns off), as it stops the engine; `interrupted`, `manager-ended` | the same as a stopped session |
 
 - A task is never started again by itself. Running an agent twice costs money, may do things
   twice, and the `--env` values are gone.
@@ -384,11 +392,15 @@ In the private `sandbox` folder, next to the session's record:
   lid still sleeps, and Windows may ignore the request on battery.
 - A program can start the manager inside a job object, and its end can then end the manager and
   every session. Today the manager falls back to that silently. It now looks at itself after it
-  started and says in `ping` whether it is still in a job. If it is, and it is idle, a CLI outside
-  the job replaces it. Otherwise `run --detach` and `task start` refuse and say to run any
-  `hyperbutler sandbox` command from an ordinary terminal first. `--accept-job-bound` starts the
-  task anyway, for a CI job that waits for it. A warning would not do: the program that started
-  the manager may be one whose messages nobody reads.
+  started and says in `ping` whether it is bound to a job. To be in one is not enough: a program
+  that Explorer starts is in a job, and if it leaves that, it is still in the Windows session's
+  own (seen on Windows 11 Home, 2026-12-22). Bound means that the innermost job does not let its
+  programs leave, or ends them when its last handle closes. If the manager is bound, and it is
+  idle, a CLI whose own job would let a new manager leave replaces it. Otherwise `run --detach`
+  and `task start` refuse and say to run any `hyperbutler sandbox` command from an ordinary
+  terminal first. `--accept-job-bound` starts the task anyway, for a CI job that waits for it. A
+  warning would not do: the program that started the manager may be one whose messages nobody
+  reads.
 
 #### Tests
 

@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,16 +26,19 @@ const idleExit = 5 * time.Minute
 // PipeName is the manager's pipe for an installation, by Layout.Tag.
 func PipeName(tag string) string { return `\\.\pipe\hyperbutler_sandbox_` + tag }
 
-// ListenAndServe serves m on pipe until ctx ends or no session has run for idleExit. Only
-// this user can open the pipe: whoever can, can run commands in their sessions.
-func ListenAndServe(ctx context.Context, m *Manager, pipe string) error {
-	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+// Run is the manager's process. It serves the sessions recorded in dir on pipe until ctx ends,
+// somebody calls End, a client asks it to quit, or no session has run for idleExit. Then it
+// ends the sessions and returns. ready gets the manager before its first client.
+//
+// It has the pipe before it reads a record and until it has written the last one, so that no
+// two managers work on the same files, and a client that finds no pipe knows that all is done.
+func Run(ctx context.Context, pipe string, host Host, dir string, log *slog.Logger, ready func(*Manager)) error {
+	l, err := listen(pipe)
 	if err != nil {
 		return err
 	}
-	l, err := winipc.ListenPipe(pipe, &winipc.PipeConfig{
-		SecurityDescriptor: "O:" + tu.User.Sid.String() + "D:P(A;;GA;;;" + tu.User.Sid.String() + ")",
-	})
+	defer func() { _ = l.Close() }()
+	m, err := New(host, dir, log)
 	if err != nil {
 		return err
 	}
@@ -42,6 +47,13 @@ func ListenAndServe(ctx context.Context, m *Manager, pipe string) error {
 	m.mu.Lock()
 	m.quit = cancel
 	m.mu.Unlock()
+	closed := make(chan struct{})
+	context.AfterFunc(ctx, func() {
+		defer close(closed)
+		m.Close()
+		_ = l.Close()
+	})
+	ready(m)
 	go func() {
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
@@ -51,46 +63,183 @@ func ListenAndServe(ctx context.Context, m *Manager, pipe string) error {
 				return
 			case <-t.C:
 				if since := m.IdleSince(); !since.IsZero() && time.Since(since) > idleExit {
-					cancel()
-					return
+					_, _ = m.quitIfIdle(0)
 				}
 			}
 		}
 	}()
-	context.AfterFunc(ctx, func() { _ = l.Close() })
 	var clients sync.WaitGroup
-	defer func() {
-		// A client that was just accepted finishes; one that hangs does not hold the exit.
-		done := make(chan struct{})
-		go func() { clients.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-		}
-	}()
 	for {
-		c, err := l.Accept()
-		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
-				return nil
+		c, aerr := l.Accept()
+		if aerr != nil {
+			if ctx.Err() == nil {
+				err = aerr
 			}
-			return err
+			break
 		}
 		clients.Go(func() { m.Serve(ctx, c) })
 	}
+	cancel()
+	<-closed
+	// A client that is being answered finishes; one that hangs does not hold the exit.
+	done := make(chan struct{})
+	go func() { clients.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+	}
+	return err
+}
+
+// listen makes the pipe, which fails if another manager has it. Only this user can open it:
+// whoever can, can run commands in their sessions.
+func listen(pipe string) (net.Listener, error) {
+	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	return winipc.ListenPipe(pipe, &winipc.PipeConfig{
+		SecurityDescriptor: "O:" + tu.User.Sid.String() + "D:P(A;;GA;;;" + tu.User.Sid.String() + ")",
+	})
 }
 
 // ErrNotRunning says no manager serves the pipe.
 var ErrNotRunning = errors.New("the sandbox manager is not running")
 
+// errEnding says that the manager is about to end.
+var errEnding = errors.New("the sandbox manager is ending")
+
 // Client is one request's connection to the manager.
 type Client struct {
 	c  net.Conn
 	br *bufio.Reader
+	// protocol is the manager's, by its answer to a ping. busy names the sessions that keep an
+	// older one from ending.
+	protocol int
+	busy     []string
 }
 
-// Dial connects to the manager. A pipe another account made first is refused before any
-// byte of the request crosses it: requests carry project paths and environment variables.
+// Connect returns a connection to the manager for one request. It calls start if no manager
+// runs. One that is older than this program, or that is bound to a job object while a manager
+// that this program starts would not be (free), is replaced if it is idle. If it is not, the
+// connection is to that one.
+func Connect(ctx context.Context, pipe string, free bool, start func() error) (*Client, error) {
+	started, replaced := false, false
+	for {
+		c, err := connect(ctx, pipe, free && !replaced)
+		switch {
+		case err == nil:
+			return c, nil
+		case errors.Is(err, errEnding):
+			replaced = true
+		case errors.Is(err, ErrNotRunning):
+			if !started {
+				started = true
+				if err := start(); err != nil {
+					return nil, err
+				}
+			}
+		default:
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			if started {
+				return nil, errors.New("the sandbox manager did not start")
+			}
+			return nil, errors.New("the sandbox manager did not end")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// connect is one try of Connect. It returns errEnding for a manager that ends, also because
+// this asked it to.
+func connect(ctx context.Context, pipe string, free bool) (_ *Client, err error) {
+	c, err := Dial(ctx, pipe)
+	if err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer func() {
+		if stop(); err != nil {
+			_ = c.Close()
+		}
+	}()
+	r, err := c.Do(&Request{Op: OpPing}, nil)
+	if err != nil {
+		return nil, errEnding // it hung up
+	}
+	if r.Protocol == 0 {
+		_ = c.Close()
+		return connectOld(ctx, pipe)
+	}
+	c.protocol = r.Protocol
+	if r.Protocol >= Protocol && (!r.JobBound || !free) {
+		return c, nil
+	}
+	r, err = c.Do(&Request{Op: OpQuitIfIdle}, nil)
+	if err == nil || r.Error == "" {
+		return nil, errEnding
+	}
+	c.keptBy(r.Sessions)
+	return c, nil
+}
+
+// connectOld is connect for the manager of v0.4. It answers one request per connection, and
+// quits without asking whether a session has started since it was asked for a list.
+func connectOld(ctx context.Context, pipe string) (*Client, error) {
+	ask := func(op Op) (Reply, error) {
+		c, err := Dial(ctx, pipe)
+		if err != nil {
+			return Reply{}, err
+		}
+		defer func() { _ = c.Close() }()
+		defer context.AfterFunc(ctx, func() { _ = c.Close() })()
+		r, err := c.Do(&Request{Op: op}, nil)
+		if err != nil && r.Error == "" {
+			err = errEnding
+		}
+		return r, err
+	}
+	r, err := ask(OpList)
+	if err != nil {
+		return nil, err
+	}
+	old := &Client{}
+	if old.keptBy(r.Sessions); len(old.busy) == 0 {
+		if _, err := ask(OpQuit); err != nil {
+			return nil, err
+		}
+		return nil, errEnding
+	}
+	c, err := Dial(ctx, pipe)
+	if err != nil {
+		return nil, err
+	}
+	c.busy = old.busy
+	return c, nil
+}
+
+func (c *Client) keptBy(all []Info) {
+	for _, s := range all {
+		if s.Running {
+			c.busy = append(c.busy, s.Name)
+		}
+	}
+}
+
+// tooOld is the error for a request that this manager does not know.
+func (c *Client) tooOld() error {
+	if len(c.busy) == 0 {
+		return errors.New("the running sandbox manager is from an older hyperbutler, which does not know this command, and it is busy; run this again")
+	}
+	return fmt.Errorf("the running sandbox manager is from an older hyperbutler, which does not know this command. It is replaced once no session runs: `hyperbutler sandbox stop` these first: %s", strings.Join(c.busy, ", "))
+}
+
+// Dial connects to the manager, whichever it is, for a request that every one knows. A pipe
+// another account made first is refused before any byte of the request crosses it: requests
+// carry project paths and environment variables.
 func Dial(ctx context.Context, pipe string) (*Client, error) {
 	c, err := winipc.DialPipe(ctx, pipe)
 	if err != nil {
@@ -134,6 +283,9 @@ func (c *Client) Close() error { return c.c.Close() }
 
 // Do sends req and returns its reply, telling progress what the manager says meanwhile.
 func (c *Client) Do(req *Request, progress func(string)) (Reply, error) {
+	if req.Op.needs() > c.protocol {
+		return Reply{}, c.tooOld()
+	}
 	j, err := json.Marshal(req)
 	if err != nil {
 		return Reply{}, err

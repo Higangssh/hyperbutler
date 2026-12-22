@@ -28,6 +28,8 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/sandbox/ctl"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/manager"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
+	"github.com/Higangssh/hyperbutler/internal/winjob"
 )
 
 const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own (docs/sandbox.md)
@@ -68,6 +70,14 @@ func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, 
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		_, _ = fmt.Fprint(stdout, sandboxUsage)
 		return 0, nil
+	}
+	if args[0] == "quit" {
+		// The installer runs this before it replaces the program, whatever the policy says.
+		in, err := openInstallLenient()
+		if err != nil {
+			return 1, err
+		}
+		return 0, stopSandboxManager(in)
 	}
 	if err := policyRefuses("hyperbutler sandbox", policy.NameDisableSandbox, machinePolicy().Mandatory.DisableSandbox.V); err != nil {
 		return 1, err
@@ -155,35 +165,16 @@ func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 
 func (in *install) sandboxDir() string { return filepath.Join(in.l.Home, "sandbox") }
 
-// sandboxClient connects to the manager, starting it when none runs.
+// sandboxClient connects to the manager, starting it when none runs, or an idle one is of
+// another version or depends on another program's job object.
 func sandboxClient(in *install) (*manager.Client, error) {
-	pipe := manager.PipeName(in.l.Tag())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	c, err := manager.Dial(ctx, pipe)
-	if err == nil {
-		return c, nil
+	c, err := manager.Connect(ctx, manager.PipeName(in.l.Tag()), winjob.CanLeave(), func() error { return spawnSandboxManager(in) })
+	if err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("%w; see %s", err, filepath.Join(in.l.LogDir(), "sandbox.log"))
 	}
-	if !errors.Is(err, manager.ErrNotRunning) {
-		return nil, err
-	}
-	if err := spawnSandboxManager(in); err != nil {
-		return nil, err
-	}
-	for {
-		c, err := manager.Dial(ctx, pipe)
-		if err == nil {
-			return c, nil
-		}
-		if !errors.Is(err, manager.ErrNotRunning) {
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("the sandbox manager did not start; see %s", filepath.Join(in.l.LogDir(), "sandbox.log"))
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
+	return c, err
 }
 
 // spawnSandboxManager starts the manager in the background, as spawnEngine does the
@@ -264,8 +255,8 @@ func sandboxLogs(l engine.Layout) []string {
 	return out
 }
 
-// stopSandboxManager ends the manager and every session it runs, if it runs. Their disks
-// and records stay; the caller decides about those.
+// stopSandboxManager ends the manager and every session it runs, if it runs, and waits for
+// that. Their disks and records stay; the caller decides about those.
 func stopSandboxManager(in *install) error {
 	pipe := manager.PipeName(in.l.Tag())
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -277,11 +268,8 @@ func stopSandboxManager(in *install) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.Do(&manager.Request{Op: manager.OpQuit}, nil)
+	_, quitErr := c.Do(&manager.Request{Op: manager.OpQuit}, nil) // it hangs up if it is ending already
 	_ = c.Close()
-	if err != nil {
-		return err
-	}
 	for {
 		c, err := manager.Dial(ctx, pipe)
 		if errors.Is(err, manager.ErrNotRunning) {
@@ -292,7 +280,7 @@ func stopSandboxManager(in *install) error {
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("the sandbox manager did not end")
+			return errors.Join(errors.New("the sandbox manager did not end"), quitErr)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -305,8 +293,25 @@ type sandboxHost struct {
 	broker   *engine.SessionBroker // nil in developer mode
 	manifest string
 	custom   bool // manifest is a developer's own image, or the broker a foreground one
+	jobBound bool
 	log      *slog.Logger
 }
+
+// Disabled reads the policy each time: machinePolicy is what it was when this process started.
+func (h *sandboxHost) Disabled() error { return sandboxDisabled(policy.Load()) }
+
+// sandboxDisabled refuses what the broker refuses: it reads the same policy, but sees only new
+// VMs.
+func sandboxDisabled(p *policy.Policy) error {
+	if bad := p.Blocking(); len(bad) > 0 {
+		return fmt.Errorf("the managed policy has a value hyperbutler cannot use: %w", bad[0])
+	}
+	return policyRefuses("hyperbutler sandbox", policy.NameDisableSandbox, p.Mandatory.DisableSandbox.V)
+}
+
+func (h *sandboxHost) JobBound() bool { return h.jobBound }
+
+func (h *sandboxHost) KeepAwake(why string) (func(), error) { return engine.KeepAwake(why) }
 
 func (h *sandboxHost) Boot(ctx context.Context, r manager.BootRequest) (manager.VM, error) {
 	blank, err := engine.SessionDiskBlank(h.l, r.Slot, r.DiskMeta)
@@ -401,18 +406,36 @@ func runSandboxManager(in *install, args []string) error {
 	if err := engine.MkdirPrivate(in.sandboxDir()); err != nil {
 		return err
 	}
-	host := &sandboxHost{l: in.l, manifest: manifest, custom: custom || os.Getenv("HYPERBUTLER_SANDBOX_BROKER") != "", log: log}
+	host := &sandboxHost{l: in.l, manifest: manifest, custom: custom || os.Getenv("HYPERBUTLER_SANDBOX_BROKER") != "", jobBound: winjob.Bound(), log: log}
+	if host.jobBound {
+		log.Warn("this process is in a job object that did not let it go; it can end with the program that started it")
+	}
 	if choice.pipe != "" {
 		host.broker = engine.NewSessionBroker(choice.pipe, in.l.Data, log)
 	}
-	m, err := manager.New(host, in.sandboxDir(), log)
-	if err != nil {
-		return err
-	}
-	defer m.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return manager.ListenAndServe(ctx, m, manager.PipeName(in.l.Tag()))
+	// Sign-out and Windows shutdown, as for the engine: held until the sessions are down.
+	finished := make(chan struct{})
+	unwatch := func() {}
+	err = manager.Run(ctx, manager.PipeName(in.l.Tag()), host, in.sandboxDir(), log, func(m *manager.Manager) {
+		u, err := engine.WatchSessionEnd(func(why string, windows bool) {
+			log.Info("the Windows session is ending; stopping", "why", why)
+			if windows {
+				m.End(task.WindowsSessionEnded)
+			} else {
+				m.End(task.ManagerEnded)
+			}
+		}, finished)
+		if err != nil {
+			log.Warn("cannot watch for sign-out and shutdown; they will kill the sessions' VMs uncleanly", "err", err)
+			return
+		}
+		unwatch = u
+	})
+	close(finished)
+	unwatch()
+	return err
 }
 
 func sandboxRun(in *install, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {

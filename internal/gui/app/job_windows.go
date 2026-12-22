@@ -8,6 +8,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/Higangssh/hyperbutler/internal/winjob"
 )
 
 // The WebView2 runtime's processes (msedgewebview2.exe) are children of this process
@@ -24,36 +26,11 @@ import (
 var (
 	job       windows.Handle
 	breakaway atomic.Bool
-
-	procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
-)
-
-const (
-	jobLimitBreakawayOK       = 0x00000800
-	jobLimitSilentBreakawayOK = 0x00001000
-	jobLimitKillOnJobClose    = 0x00002000
 )
 
 // Breakaway reports whether the GUI runs in its kill-on-close job, so a process that
 // must outlive it has to be started with CREATE_BREAKAWAY_FROM_JOB.
 func Breakaway() bool { return breakaway.Load() }
-
-// inJob reports whether this process is already in a job, and whether that job lets a
-// child break away from it.
-func inJob() (in, canBreakAway bool) {
-	var r int32
-	if ok, _, _ := procIsProcessInJob.Call(uintptr(windows.CurrentProcess()), 0, uintptr(unsafe.Pointer(&r))); ok == 0 || r == 0 {
-		return false, true
-	}
-	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	// Handle 0: the job of this process.
-	if err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
-		return true, false
-	}
-	f := info.BasicLimitInformation.LimitFlags
-	return true, f&(jobLimitBreakawayOK|jobLimitSilentBreakawayOK) != 0
-}
 
 // enterJob puts this process (and so every child it starts) in a job that is killed
 // when this process exits. When this process is already in a job that forbids
@@ -61,7 +38,7 @@ func inJob() (in, canBreakAway bool) {
 // job and would die with the window. The controller's Close still ends the browser
 // processes; only the backstop is missing, and the log says so.
 func enterJob(log func(string)) {
-	if in, ok := inJob(); in && !ok {
+	if !winjob.CanLeave() {
 		log("the GUI runs in a job that forbids breakaway; not using a kill-on-close job of its own")
 		return
 	}
@@ -71,7 +48,7 @@ func enterJob(log func(string)) {
 		return
 	}
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	info.BasicLimitInformation.LimitFlags = jobLimitKillOnJobClose | jobLimitBreakawayOK
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
 	if _, err := windows.SetInformationJobObject(j, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		_ = windows.CloseHandle(j)

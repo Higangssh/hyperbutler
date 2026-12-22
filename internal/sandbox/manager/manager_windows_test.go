@@ -138,6 +138,7 @@ func (v *fakeVM) Gone() <-chan struct{} { return v.gone }
 // Close ends the VM too, as the end of the manager's process would. released says that the
 // manager let go of a VM that still ran.
 func (v *fakeVM) Close() error {
+	time.Sleep(v.host.slow)
 	v.once.Do(func() {
 		v.mu.Lock()
 		v.released = true
@@ -152,6 +153,7 @@ func (v *fakeVM) Terminate() error {
 	v.mu.Lock()
 	v.asked++
 	v.mu.Unlock()
+	time.Sleep(v.host.slow)
 	if v.host.silent.Load() {
 		return errors.New("the broker does not answer")
 	}
@@ -180,14 +182,37 @@ type fakeHost struct {
 	disks       map[uint8]bool
 	boots       int
 	removeFails int
-	// silent is a broker that does not answer.
+	// silent is a broker that does not answer, and slow how long one request takes.
 	silent atomic.Bool
+	slow   time.Duration
+	// disabled is the policy, bound the job object, and awake counts the power requests.
+	disabled, bound atomic.Bool
+	awake           atomic.Int32
+	// booting, if set, holds a boot until it is closed.
+	booting chan struct{}
 	// program is what a task runs, and stopper what the stop script does, if not the default.
 	program func(*fakeProcess) int32
 	stopper func(*fakeVM) int32
 }
 
+func (h *fakeHost) Disabled() error {
+	if h.disabled.Load() {
+		return errors.New("turned off by policy")
+	}
+	return nil
+}
+
+func (h *fakeHost) JobBound() bool { return h.bound.Load() }
+
+func (h *fakeHost) KeepAwake(string) (func(), error) {
+	h.awake.Add(1)
+	return func() { h.awake.Add(-1) }, nil
+}
+
 func (h *fakeHost) Boot(_ context.Context, r BootRequest) (VM, error) {
+	if h.booting != nil {
+		<-h.booting
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.boots++
