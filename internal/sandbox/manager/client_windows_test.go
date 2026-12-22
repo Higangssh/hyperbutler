@@ -16,7 +16,13 @@ import (
 func TestClientKeepsWhatFollowsAReply(t *testing.T) {
 	const frames = "what the guest wrote"
 	behind := frames + strings.Repeat(".", 6000) + "end"
-	for size := range 1200 {
+	var sizes []int
+	for _, edge := range []int{600, 4096, 8192} { // a decoder's first buffers, and bufio's
+		for size := max(0, edge-600); size < edge+100; size++ {
+			sizes = append(sizes, size)
+		}
+	}
+	for _, size := range sizes {
 		mine, theirs := net.Pipe()
 		_ = mine.SetDeadline(time.Now().Add(5 * time.Second))
 		want := strings.Repeat("x", size)
