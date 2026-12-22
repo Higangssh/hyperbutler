@@ -474,7 +474,7 @@ terminal and the bundles, on a real VM. Where it differs from what is written ab
   `core.fileMode=false`, and no remotes: without those two, every file of a Windows checkout
   looked modified in the session.
 - **`--all` takes only what a diff showed whole.** A change past the review's text limit, or
-  seen only through `--stat`, needs `--path`.
+  seen only through `--stat`, needs `--path`. (Since 2026-12-22 `--stat` is no review at all.)
 - **Stopping an unnamed session or removing one refuses** while it holds changes nobody applied
   or commits nobody fetched; `--discard` overrides.
 - **Not built:** pausing an idle session, snapshots, and the memory share as a setting (the

@@ -49,7 +49,7 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
   hyperbutler sandbox attach NAME [TERMINAL]   back to a terminal: the first, or the one
       Ctrl+] named when you left it (sh-2, ...)
   hyperbutler sandbox shell NAME [COMMAND ARG...]   another terminal
-  hyperbutler sandbox diff NAME [--stat]   what changed; apply writes exactly this
+  hyperbutler sandbox diff NAME [--stat]   what changed; apply writes exactly this (--stat: a list, no review)
   hyperbutler sandbox apply NAME (--all | --path PATH...)
   hyperbutler sandbox commits NAME [--branch BRANCH]   fetch the agent's commits into a branch
   hyperbutler sandbox allow NAME ENTRY...   widen a running session's network
@@ -692,7 +692,15 @@ func sandboxDiff(in *install, args []string, stdout, stderr io.Writer) (int, err
 	if err := printDiff(stdout, r.Items); err != nil {
 		return 1, fmt.Errorf("print the changes: %w; nothing was reviewed", err)
 	}
-	if _, err := c.Do(&manager.Request{Op: manager.OpPrinted, Name: pos[0]}, nil); err != nil {
+	if *stat {
+		if len(r.Items) > 0 {
+			_, _ = fmt.Fprintf(stderr, "this list is no review; `hyperbutler sandbox diff %s` shows the changes, and apply writes what that showed\n", pos[0])
+		}
+		return 0, nil
+	}
+	// A manager of v0.4.0-rc.2 or older, still running after an update, has kept the review
+	// and hung up: only an answer is a refusal.
+	if done, err := c.Do(&manager.Request{Op: manager.OpPrinted, Name: pos[0]}, nil); done.Error != "" {
 		return 1, fmt.Errorf("keep this review for apply: %w", err)
 	}
 	return 0, nil

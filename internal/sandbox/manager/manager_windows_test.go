@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -34,7 +35,9 @@ type fakeVM struct {
 	mu   sync.Mutex
 	base workspace.Baseline
 	head string
-	wg   sync.WaitGroup
+	// stall makes the review port accept and then say nothing.
+	stall bool
+	wg    sync.WaitGroup
 }
 
 func (v *fakeVM) Dialer(port uint32, _ time.Duration) transport.Dialer {
@@ -68,8 +71,12 @@ func (v *fakeVM) serve(port uint32, c net.Conn) {
 		_, _ = c.Write([]byte{1})
 	case wire.Port:
 		v.mu.Lock()
-		b := v.base
+		b, stall := v.base, v.stall
 		v.mu.Unlock()
+		if stall {
+			_, _ = io.Copy(io.Discard, c)
+			return
+		}
 		_ = workspace.Serve(c, root, b)
 	case ctl.Port:
 		t, _, _ := ctl.ReadFrame(c)
@@ -352,6 +359,66 @@ func TestUnprintedDiffIsNoReview(t *testing.T) {
 	}
 }
 
+// TestPrintedMustFollowTheReply: a client that says so before it has the changes, or says
+// something else, has printed nothing.
+func TestPrintedMustFollowTheReply(t *testing.T) {
+	for name, lines := range map[string][]Op{"early": {OpDiff, OpPrinted}, "another request": {OpDiff, OpPing}} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			n := r.run("work")
+			r.guest(n, "a.txt", "x\n")
+			a, b := net.Pipe()
+			go func() { _, _ = io.Copy(io.Discard, a) }()
+			done := make(chan struct{})
+			go func() { r.m.Serve(context.Background(), b); close(done) }()
+			var both []byte
+			for _, op := range lines {
+				j, _ := json.Marshal(Request{Op: op, Name: n})
+				both = append(append(both, j...), '\n')
+			}
+			if _, err := a.Write(both); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			_ = a.Close()
+			if _, err := r.do(Request{Op: OpApply, Name: n, All: true}); err == nil {
+				t.Fatal("apply took it for a review")
+			}
+		})
+	}
+}
+
+// TestLeavingEndsTheReading: the session is free again as soon as the client of a diff
+// that the guest holds up has gone.
+func TestLeavingEndsTheReading(t *testing.T) {
+	r := newRig(t)
+	n := r.run("work")
+	s, err := r.m.find(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := r.h.vms[s.rec.Slot]
+	v.mu.Lock()
+	v.stall = true
+	v.mu.Unlock()
+	a, b := net.Pipe()
+	done := make(chan struct{})
+	go func() { r.m.Serve(context.Background(), b); close(done) }()
+	if err := json.NewEncoder(a).Encode(Request{Op: OpDiff, Name: n}); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.Close()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("still reading for a client that left")
+	}
+	if !s.mu.TryLock() {
+		t.Fatal("the session is still locked")
+	}
+	s.mu.Unlock()
+}
+
 // TestPrintedAfterTheVMEnded: the review goes with its VM, also when the client was still
 // printing.
 func TestPrintedAfterTheVMEnded(t *testing.T) {
@@ -569,22 +636,28 @@ func TestSlotsAndNames(t *testing.T) {
 	}
 }
 
-// TestAllNeedsAFullReview: --all takes only what a diff showed whole (REQ-SBX-002).
-func TestAllNeedsAFullReview(t *testing.T) {
-	r := newRig(t)
-	n := r.run("work")
-	r.guest(n, "a.txt", "changed\n")
-	r.must(Request{Op: OpDiff, Name: n, StatOnly: true})
-	out := r.must(Request{Op: OpApply, Name: n, All: true})
-	if len(out.Outcomes) != 1 || !strings.Contains(out.Outcomes[0].Error, "did not show") {
-		t.Fatalf("%+v", out.Outcomes)
-	}
-	if r.read("a.txt") != "one\ntwo\n" {
-		t.Fatal("--all applied what --stat did not show")
-	}
-	r.must(Request{Op: OpApply, Name: n, Paths: []string{"a.txt"}})
-	if r.read("a.txt") != "changed\n" {
-		t.Fatal("--path did not apply it")
+// TestStatIsNoReview: a list shows no change, so it neither permits an apply nor replaces
+// the review before it (REQ-SBX-002).
+func TestStatIsNoReview(t *testing.T) {
+	for _, req := range []Request{{All: true}, {Paths: []string{"a.txt"}}} {
+		r := newRig(t)
+		n := r.run("work")
+		req.Op, req.Name = OpApply, n
+		r.guest(n, "a.txt", "never shown\n")
+		if rep := r.must(Request{Op: OpDiff, Name: n, StatOnly: true}); item(rep, "a.txt") == nil {
+			t.Fatalf("%+v", rep.Items)
+		}
+		if _, err := r.do(req); err == nil {
+			t.Fatal("apply took a list for a review")
+		}
+		r.guest(n, "a.txt", "reviewed\n")
+		r.must(Request{Op: OpDiff, Name: n})
+		r.guest(n, "a.txt", "swapped after the review\n")
+		r.must(Request{Op: OpDiff, Name: n, StatOnly: true})
+		r.must(req)
+		if got := r.read("a.txt"); got != "reviewed\n" {
+			t.Fatalf("wrote %q", got)
+		}
 	}
 }
 

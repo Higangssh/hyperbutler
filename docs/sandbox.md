@@ -76,7 +76,7 @@ A terminal whose program has ended shows what it printed last and its exit code,
 
 ```powershell
 hyperbutler sandbox diff work          # every change, compared with your files now
-hyperbutler sandbox diff work --stat   # just the list
+hyperbutler sandbox diff work --stat   # just the list, which is no review
 hyperbutler sandbox apply work --all
 hyperbutler sandbox apply work --path src/app.js --path README.md
 hyperbutler sandbox commits work       # the agent's commits, into branch sandbox/work
@@ -84,8 +84,9 @@ hyperbutler sandbox commits work       # the agent's commits, into branch sandbo
 
 `apply` writes exactly the bytes `diff` read; it does not ask the session again, so you must
 run `diff` first. A `diff` that was cancelled, or whose output could not be written, does not
-count. `--all` takes only what `diff` showed whole: after `--stat`, for a binary file, or for a
-change too long to show, name the file with `--path`. What the review says:
+count, and neither does `--stat`: `apply` still writes what the last full `diff` showed. `--all`
+takes only what `diff` showed whole: name a binary file, or a change too long to show, with
+`--path`. What the review says:
 
 - **RISK**: a change that can run code or point a tool at a server later: a `Makefile`, a
   CI workflow, a package manifest, editor tasks, a coding agent's settings file, a new

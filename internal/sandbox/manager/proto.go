@@ -61,6 +61,7 @@ type Request struct {
 	Discard bool `json:"discard,omitempty"`
 
 	// OpDiff.
+	// StatOnly asks for the list alone, which is no review.
 	StatOnly bool `json:"statOnly,omitempty"`
 
 	// OpApply: the paths from the last review, or All of them but the risky ones.

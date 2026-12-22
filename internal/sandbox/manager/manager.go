@@ -835,7 +835,7 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 				text += len(td.Text)
 				seen = !td.Cut && !td.Binary
 			}
-			d.Unshown = !seen
+			d.Unshown = !seen && !statOnly
 		}
 		if seen {
 			shown[it.Path] = true
@@ -843,6 +843,9 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 		r.Items = append(r.Items, d)
 	}
 	return r, func() error {
+		if statOnly {
+			return nil // a list shows no change
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.vm != vm {
@@ -878,7 +881,7 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 			// Each of these can run code later: --all does not take them.
 			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: it can run code or redirect a tool (" + string(it.Risk) + "); name it with --path after reading it"})
 		case !named && !s.shown[it.Path]:
-			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: the review did not show all of it; run diff without --stat, or name it with --path"})
+			r.Outcomes = append(r.Outcomes, Outcome{Path: it.Shown, Error: "not applied: the review did not show all of it; name it with --path"})
 		default:
 			changes = append(changes, it.Change)
 		}
@@ -1178,7 +1181,8 @@ func (m *Manager) Serve(ctx context.Context, c net.Conn) {
 }
 
 // serveDiff answers an OpDiff. A client that leaves ends the reading, and what it did not
-// print is not kept as a review.
+// print is not kept as a review. One that is stuck printing, into a pager say, holds no
+// session, only the manager's own exit.
 func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader, enc *json.Encoder) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -1203,7 +1207,12 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 		_ = enc.Encode(Reply{Error: err.Error()})
 		return
 	}
-	if err := enc.Encode(r); err != nil || !<-printed {
+	select {
+	case <-printed:
+		return // it left, or cannot have printed what it does not have yet
+	default:
+	}
+	if err := enc.Encode(r); err != nil || req.StatOnly || !<-printed {
 		return
 	}
 	var done Reply
