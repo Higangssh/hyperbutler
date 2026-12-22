@@ -31,10 +31,10 @@ func TestString(t *testing.T) {
 		{"-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----\nafter", "[REDACTED]\nafter"},
 		{"-----BEGIN PRIVATE KEY-----\nMIIabc truncated", "[REDACTED]"},
 		{"jwt eyJhbGciOiJIUzI1.eyJzdWIiOiIx.c2lnbmF0dXJl end", "jwt [REDACTED] end"},
-		{"use ghp_0123456789abcdefghijABCDEFGHIJ now", "use [REDACTED] now"},
-		{"AKIAABCDEFGHIJKLMNOP", "[REDACTED]"},
-		{"ASIAABCDEFGHIJKLMNOP", "[REDACTED]"},
 		// In two pieces, so that no secret scanner takes these for real ones.
+		{"use ghp_" + "0123456789abcdefghijABCDEFGHIJ now", "use [REDACTED] now"},
+		{"AKIA" + "ABCDEFGHIJKLMNOP", "[REDACTED]"},
+		{"ASIA" + "ABCDEFGHIJKLMNOP", "[REDACTED]"},
 		{"use sk-ant-" + "api03-abcdefghij_KLMNOPQRST-0123 now", "use [REDACTED] now"},
 		{"key: sk-proj-" + "abcdefghijKLMNOPQRST0123", "key: [REDACTED]"},
 		{"sk-" + "abcdefghijKLMNOPQRST0123", "[REDACTED]"},

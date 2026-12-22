@@ -180,7 +180,7 @@ func TestRedactCommand(t *testing.T) {
 		{[]string{"x", "--with-token", "--token", s}, []string{"x", "--with-token", m, m}},
 		{[]string{"x", "--password"}, []string{"x", "--password"}},
 		{[]string{"curl", "-H", "Authorization: Bearer " + s, "https://u:p@h/"}, []string{"curl", "-H", "Authorization: " + m, "https://" + m + "@h/"}},
-		{[]string{"echo", "ghp_0123456789abcdefghijABCDEFGHIJ"}, []string{"echo", m}},
+		{[]string{"echo", "ghp_" + "0123456789abcdefghijABCDEFGHIJ"}, []string{"echo", m}},
 		{[]string{"docker", "login", "-u", "bob", "-p" + s, "reg"}, []string{"docker", "login", "-u", m, "-p" + m, "reg"}},
 		{[]string{"agent", "-p", "use the key " + ant + ", then test"}, []string{"agent", "-p", "use the key " + m + ", then test"}},
 		{[]string{"x", "--key", ant, "-k=" + ant}, []string{"x", "--key", m, "-k=" + m}},
