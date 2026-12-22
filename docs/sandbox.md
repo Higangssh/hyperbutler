@@ -100,6 +100,11 @@ A new name that differs only in letter case (`readme.md` to `README.md`) is a de
 addition in the session and one file for Windows. `diff` lists both and `apply --all` takes
 neither. Rename the file here yourself, and the next `diff` no longer lists the change.
 
+**In v0.2.0 to v0.4.0-rc.3** `diff` lists only the deletion of such a file, and `apply` then
+deletes it here. If `diff` shows a file as deleted that the agent only renamed, leave it out:
+apply the others by name with `--path`. If it was applied already, the session still has the
+file: run `diff` and `apply` again before you remove the session.
+
 Names and text from the session are shown escaped, so a file name cannot move the cursor,
 reverse the text or pretend to be another file.
 

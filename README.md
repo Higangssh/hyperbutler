@@ -40,7 +40,7 @@ and lets the stock `docker` CLI and Docker Compose talk to it. No WSL, no Docker
 
 - **No WSL.** The VM runs on Hyper-V's Host Compute Service. WSL can stay off, and its updates
   never touch hyperbutler.
-- **Light.** 319 MiB of memory at idle with the broker service, a 145 MB download, 271 MB
+- **Light.** 319 MiB of memory at idle with the broker service, a 145 MB download, 273 MB
   installed (most of it the bundled docker CLI and its plugins).
 - **Disk space comes back by itself.** Delete images and the data disk shrinks. No
   compaction, no admin step.

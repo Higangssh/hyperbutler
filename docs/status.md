@@ -141,5 +141,10 @@ its broker in the foreground a start, a bind mount, a published port and a sandb
 MSIs were unpacked and compared with what was tested, not installed. The 24 h soak has not run
 yet; it gates v0.4.0.
 
+Found after it, and in every release with `hyperbutler sandbox` (v0.2.0 to v0.4.0-rc.3): when a
+session changed only the letter case of a file name, `diff` listed the deletion and not the
+addition, and `apply` deleted the file here. It is fixed on `main` for v0.4.0;
+[sandbox.md](sandbox.md#bringing-the-work-out) says what to do until then.
+
 Bind mounts from Windows paths work but are not yet fast for write-heavy trees: use a
 named volume for `node_modules`.
