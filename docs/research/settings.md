@@ -505,6 +505,26 @@ and its `Set-Content -Encoding utf8` puts a byte order mark first. To save a doc
   `windows-session-ended`, `terminal-lost` or `unreachable`) and `not-started` (`detail` says why).
   The exit code and the output are what the session says: `exitCode` 0 is no reason to apply
   anything.
+- `sandbox record` (added 2026-12-23, REQ-SBX-015): `schema`, `session`, `task` (its number),
+  `complete`, `seen` and `claimed`. `complete` is false while the task runs and for a moment after
+  it, and for good if the sandbox process was killed: up to about a minute of it may be missing.
+  Lists are `[]` when they are empty. What nobody knows is absent. Names and paths are escaped as
+  in `sandbox diff`.
+  - `seen` is what this computer saw or did: `state`, `reason`, `command`, `envNames`, `started`,
+    `ended`, `ranSeconds`, `limitSeconds`, `outputBytes`, `outputDropped` and `outputGap`, as in
+    `sandbox task ls` (`exited` is what the session said); `detail`, unless it is the session's;
+    `mode`; `allow` (what the session could reach besides the mode's own list when the task
+    started); `others` (a terminal or an earlier task may have caused some of the traffic);
+    `network`; and what you did until the next task started: `allows` (`at`, `allow`), `applies`
+    (`at`, `review`, `files` with `path`, `kind` and, unless it was deleted, `sha256` of what was
+    written, and `unlisted`), `fetches` (`at`, `branch`, `commit`) and `eventsUnlisted`.
+  - `network` is absent in the `open` mode, which checks nothing. `allowed` has `name`, `port` (0:
+    it was looked up; else it was connected to), `count`, `first` and `last`; whether a server
+    answered is not known. `blocked` has `name`, `kind` (as in `sandbox blocked`), `count`, `first`
+    and `last`. `allowedUnlisted` and `blockedUnlisted` count events that had no room.
+  - `claimed` is what the session says: `exitCode`; `detail`, why it did not take the command;
+    `changed` (`path`, `kind`), the files that differed from the session's first copy when the
+    task ended; and `changedUnlisted`.
 - `sandbox run --detach` (added 2026-12-22): `schema`, `session` (`name`, `dir`, `running`,
   `kept`, `mode`, `memoryMB`, `created`), `files` and `bytes` (what was copied), `skipped` (what
   was left out: `path`, `reason`) and `task`, as above. The other documents have the task in

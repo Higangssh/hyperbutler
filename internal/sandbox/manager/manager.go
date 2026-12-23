@@ -432,7 +432,7 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 		return m.blocked(s)
 	case OpTaskStart:
 		return m.taskStart(ctx, s, req)
-	case OpTaskGet, OpTaskOutput, OpTaskStop:
+	case OpTaskGet, OpTaskOutput, OpTaskStop, OpTaskRecord:
 		t, err := s.task(req.Task)
 		if err != nil {
 			return Reply{}, err
@@ -442,6 +442,8 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 			return t.get(ctx, taskWait(req)), nil
 		case OpTaskOutput:
 			return t.read(ctx, req.Offset, taskWait(req))
+		case OpTaskRecord:
+			return t.known(ctx, taskWait(req))
 		}
 		return t.halt(ctx)
 	}
@@ -657,7 +659,11 @@ func (m *Manager) run(ctx context.Context, req *Request, progress func(string), 
 }
 
 func (m *Manager) sessionOf(s *sess) *session.Session {
-	return &session.Session{Copy: s.vm.Dialer(wire.CopyPort, agentWait), Changes: s.vm.Dialer(wire.Port, agentWait)}
+	return sessionIn(s.vm)
+}
+
+func sessionIn(vm VM) *session.Session {
+	return &session.Session{Copy: vm.Dialer(wire.CopyPort, agentWait), Changes: vm.Dialer(wire.Port, agentWait)}
 }
 
 // boot starts s's VM and watches for its end. The caller holds s.mu.
@@ -1360,10 +1366,21 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 		}
 	}
 	s.rec.Sent = sentToRecord(s.sent)
-	if err := m.store.save(s.rec); err != nil {
-		return r, err
+	err = m.store.save(s.rec)
+	if len(written) > 0 {
+		e := task.ApplyEvent{At: stamp(), Review: from.id}
+		for _, it := range from.items {
+			if written[it.Path] {
+				f := task.AppliedFile{Path: review.Escape(it.Path), Kind: kindNames[it.Kind]}
+				if !it.Change.Delete {
+					f.SHA256 = hex.EncodeToString(it.Sum[:])
+				}
+				e.Files = append(e.Files, f)
+			}
+		}
+		err = errors.Join(err, s.note(func(f *task.Facts) { f.AddApply(e) }))
 	}
-	return r, nil
+	return r, err
 }
 
 // commitsFile is a bundle of the session's commits that passed CheckBundle.
@@ -1466,8 +1483,9 @@ func (m *Manager) commits(ctx context.Context, s *sess, branch string) (Reply, e
 		return Reply{}, fmt.Errorf("%w (a branch that moved on is not overwritten; --branch names another)", err)
 	}
 	s.rec.Fetched = b.commit
-	if err := m.store.save(s.rec); err != nil {
-		return Reply{}, err
+	fetched := task.FetchEvent{At: stamp(), Branch: review.Escape(branch), Commit: b.commit}
+	if err := errors.Join(m.store.save(s.rec), s.note(func(f *task.Facts) { f.AddFetch(fetched) })); err != nil {
+		return Reply{}, fmt.Errorf("the commits are in %s, but this could not be saved: %w", branch, err)
 	}
 	r := Reply{About: about(s), Branch: branch, Commit: b.commit}
 	// One more than is listed says whether there are more.
@@ -1532,7 +1550,12 @@ func (m *Manager) allow(s *sess, entries []string) (Reply, error) {
 		}
 	}
 	s.rec.Allow = append(s.rec.Allow, entries...)
-	return Reply{About: about(s), Allow: slices.Clone(s.rec.Allow)}, m.store.save(s.rec)
+	err := m.store.save(s.rec)
+	if len(entries) > 0 {
+		e := task.AllowEvent{At: stamp(), Entries: escaped(entries)}
+		err = errors.Join(err, s.note(func(f *task.Facts) { f.AddAllow(e) }))
+	}
+	return Reply{About: about(s), Allow: slices.Clone(s.rec.Allow)}, err
 }
 
 func (m *Manager) blocked(s *sess) (Reply, error) {

@@ -200,6 +200,121 @@ type SandboxWait struct {
 	Tasks    []Task `json:"tasks"`
 }
 
+// SandboxRecord is `hyperbutler sandbox record --json`: what a task did. Seen has what this
+// computer saw or did itself, and Claimed what the session says about itself, which it can make up.
+type SandboxRecord struct {
+	Schema  int    `json:"schema"`
+	Session string `json:"session"`
+	Task    int    `json:"task"`
+	// Complete is false while the task runs, for a moment after it, and for good if the sandbox
+	// process was killed: what happened in its last minute may then be missing.
+	Complete bool          `json:"complete"`
+	Seen     RecordSeen    `json:"seen"`
+	Claimed  RecordClaimed `json:"claimed"`
+}
+
+// RecordSeen has State, Reason, Command, EnvNames and the numbers of Task. That a task has exited
+// is what the session said, at Ended. Detail is absent if it is the session's.
+type RecordSeen struct {
+	State         string    `json:"state"`
+	Reason        string    `json:"reason,omitempty"`
+	Detail        string    `json:"detail,omitempty"`
+	Command       []string  `json:"command"`
+	EnvNames      []string  `json:"envNames"`
+	Started       time.Time `json:"started"`
+	Ended         time.Time `json:"ended,omitzero"`
+	RanSeconds    int64     `json:"ranSeconds"`
+	LimitSeconds  int64     `json:"limitSeconds"`
+	OutputBytes   int64     `json:"outputBytes"`
+	OutputDropped int64     `json:"outputDropped"`
+	OutputGap     bool      `json:"outputGap"`
+	Mode          string    `json:"mode"`
+	// Allow is what the session could reach besides the mode's own list when the task started. It
+	// is absent if nobody knows.
+	Allow []string `json:"allow,omitzero"`
+	// Others says that a terminal or an earlier task may have caused some of the traffic.
+	Others bool `json:"others"`
+	// Network is absent, and not empty, in the open mode and if nobody knows.
+	Network *RecordNetwork `json:"network,omitempty"`
+	// What the user did from the task's start to the next task's. EventsUnlisted had no room.
+	Allows         []RecordAllow `json:"allows"`
+	Applies        []RecordApply `json:"applies"`
+	Fetches        []RecordFetch `json:"fetches"`
+	EventsUnlisted int64         `json:"eventsUnlisted"`
+}
+
+// RecordNetwork is what the session asked for while the task ran, the first one first. The
+// Unlisted counts are of events, not of names.
+type RecordNetwork struct {
+	Allowed         []RecordAllowed `json:"allowed"`
+	AllowedUnlisted uint64          `json:"allowedUnlisted"`
+	Blocked         []RecordBlocked `json:"blocked"`
+	BlockedUnlisted uint64          `json:"blockedUnlisted"`
+}
+
+// RecordAllowed is a name that was let through: looked up if Port is 0, or else connected to.
+type RecordAllowed struct {
+	Name  string    `json:"name"`
+	Port  uint16    `json:"port"`
+	Count uint64    `json:"count"`
+	First time.Time `json:"first"`
+	Last  time.Time `json:"last"`
+}
+
+// RecordBlocked is a refusal, as in SandboxBlocked.
+type RecordBlocked struct {
+	Name  string    `json:"name"`
+	Kind  string    `json:"kind"`
+	Count uint64    `json:"count"`
+	First time.Time `json:"first"`
+	Last  time.Time `json:"last"`
+}
+
+// RecordAllow is one `sandbox allow`.
+type RecordAllow struct {
+	At    time.Time `json:"at"`
+	Allow []string  `json:"allow"`
+}
+
+// RecordApply is one `sandbox apply` that wrote something: these files alone.
+type RecordApply struct {
+	At       time.Time    `json:"at"`
+	Review   string       `json:"review"`
+	Files    []RecordFile `json:"files"`
+	Unlisted int64        `json:"unlisted"`
+}
+
+// RecordFile is a file that was written or deleted. SHA256 is of what was written.
+type RecordFile struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// RecordFetch is one `sandbox commits` that fetched something.
+type RecordFetch struct {
+	At     time.Time `json:"at"`
+	Branch string    `json:"branch"`
+	Commit string    `json:"commit"`
+}
+
+// RecordClaimed is the session's word alone.
+type RecordClaimed struct {
+	ExitCode *int32 `json:"exitCode,omitempty"`
+	// Detail is why the session did not take the command.
+	Detail string `json:"detail,omitempty"`
+	// Changed is the files that differ from the copy that the session started with, when the task
+	// ended. It is absent, and not empty, if the session did not say.
+	Changed         []RecordChange `json:"changed,omitzero"`
+	ChangedUnlisted int64          `json:"changedUnlisted"`
+}
+
+// RecordChange is one of them.
+type RecordChange struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+}
+
 // SandboxRun is `hyperbutler sandbox run --detach --json`: the new session, what was copied
 // into it, and its task.
 type SandboxRun struct {

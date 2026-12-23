@@ -351,6 +351,7 @@ In the private `sandbox` folder, next to the session's record:
 | File | Content |
 |---|---|
 | `NAME.task-N.task` | the task's JSON record: variable names, never values, and the command as redacted above. Written to a temporary file and renamed. Saved as `running` before the command is sent, then once a minute |
+| `NAME.task-N.facts` | since phase 3, what the task did (below), at most 16 MiB. Saved with the record, and after each `apply`, `commits` and `allow` |
 | `NAME.task-N.out-K` | output, in 4 MiB segments; the newest four are kept |
 
 - The files are flat, and none ends in `.json`. The store reads every `.json` file there as a
@@ -366,7 +367,7 @@ In the private `sandbox` folder, next to the session's record:
   of the large model providers too. The docs say to pass a secret with `--env` and never in the
   command, which stays on disk as long as the task.
 - The newest 10 ended tasks of a session are kept, so a session's tasks take at most about 180
-  MiB.
+  MiB, and with phase 3's file at its bound about 340 MiB.
 - `rm` deletes the task files before the session's record (REQ-SBX-008). At its start the
   manager deletes task files whose session is gone, unless some session record could not be
   read.
@@ -515,8 +516,7 @@ Decided while building it (2026-12-22). The fields are in
   ended. The list costs one request, not a review, and is never stored as one. It is absent, not
   empty, when the VM went first.
 
-The egress policy logs only refusals today, so phase 3 adds a table of allowed names with the
-same bounds. The policy is rebuilt at every VM start, so its tables go into the task's record
+The egress policy logged only refusals before, so phase 3 adds a table of allowed names. The policy is rebuilt at every VM start, so its tables go into the task's record
 when the task ends, before the VM does. If somebody had another terminal open, the record says
 that the traffic may be theirs. `open` has no policy, and its record says so instead of showing
 an empty list.
@@ -524,6 +524,34 @@ an empty list.
 The record does not list the commands that the agent ran. Only the guest could supply that list,
 and the agent can forge it. The record goes with its session, and `--json` to a file keeps a
 copy. Nothing is sent anywhere.
+
+Decided while building it (2026-12-23). The fields are in
+[settings.md](../research/settings.md#--json-req-ux-008).
+
+- **The two parts are `seen` and `claimed`.** That a task has `exited` is under `seen`, since this
+  computer got that message and the time is its own, but the text says that it is what the session
+  said. The count of output bytes is `seen` too; what the output says is in `task logs` and is
+  the session's. Why a command was not taken is under `claimed` when the session gave the reason.
+- **A task has tables of its own,** which start empty with it: what a terminal or an earlier task
+  asked for before cannot fill them. They hold 256 names looked up, 256 connected to (a name with
+  a port) and 256 refused, each with a count, and what did not fit is counted. The two halves are
+  apart so that lookups under a wildcard cannot hide a connection. A retried TLS hello is the
+  same connection.
+- A connection to a port that was allowed by name (`host:22`) has no name in it. If the address
+  belongs to several allowed names with that port, each is counted.
+- **An allowed name says that the policy let it through,** not that a server answered.
+- **What the user does belongs to the newest task,** from its start until the next one starts,
+  also with another manager. If it cannot be saved, the command returns 1 and says that the work
+  is done all the same. `apply` lists only what it wrote.
+- **The list of changed files** is compared with the copy that the session started with, so it has
+  an earlier task's changes too. The next task waits up to 10 s for it, and it is absent if the
+  next one started before it came. At most 10,000 files or 2 MiB of it are kept.
+- **The facts are a file of their own,** because the record goes out with every list of tasks. They
+  are parsed strictly and fuzzed. A file that cannot be read is an error, and is never written over.
+  A task from before phase 3 has none: its record says that the network is not known.
+- `complete` is false while the task runs, until the list has come (at most two minutes), and for
+  good after a killed manager. The tables are then at most about a minute old.
+- The manager's protocol is now 3, and `record` alone needs it.
 
 ### Phase 4: credentials that never enter the VM
 

@@ -71,6 +71,9 @@ const (
 	OpTaskOutput Op = "task-output"
 	// OpTaskStop ends a task's program and leaves the session.
 	OpTaskStop Op = "task-stop"
+	// OpTaskRecord returns a task's record with its Facts. If the task has just ended, it waits up
+	// to WaitMS until they are complete.
+	OpTaskRecord Op = "task-record"
 )
 
 // Protocol is the number that this manager answers a ping with. It goes up when a request is
@@ -78,14 +81,16 @@ const (
 // refuses a request that it does not know, and ignores a field that it does not know. The
 // manager of v0.4 gives none, which reads as 0. 1 added the tasks and the review IDs, 2 what
 // `--json` prints: About, Removed, Commit, Log, LogMore, Allow, and Named and Reason of an
-// Outcome.
-const Protocol = 2
+// Outcome. 3 added OpTaskRecord.
+const Protocol = 3
 
 // needs is the lowest protocol of a manager that knows the request.
 func (op Op) needs() int {
 	switch op {
 	case OpApplyReview, OpQuitIfIdle, OpTaskRun, OpTaskStart, OpTaskList, OpTaskGet, OpTaskOutput, OpTaskStop:
 		return 1
+	case OpTaskRecord:
+		return 3
 	}
 	return 0
 }
@@ -146,9 +151,9 @@ type Request struct {
 	// AcceptJobBound starts the task even if the manager is JobBound.
 	AcceptJobBound bool `json:"acceptJobBound,omitempty"`
 
-	// OpTaskGet, OpTaskOutput and OpTaskStop: the task's number, 0 for the newest.
+	// OpTaskGet, OpTaskOutput, OpTaskStop and OpTaskRecord: the task's number, 0 for the newest.
 	Task int `json:"task,omitempty"`
-	// OpTaskGet and OpTaskOutput wait for at most 25 s; the client asks again.
+	// OpTaskGet, OpTaskOutput and OpTaskRecord wait for at most 25 s; the client asks again.
 	WaitMS int64 `json:"waitMS,omitempty"`
 	// OpTaskOutput: where to read from, in all that the task printed.
 	Offset int64 `json:"offset,omitempty"`
@@ -197,6 +202,7 @@ type Reply struct {
 	Task   *task.Record   `json:"task,omitempty"`   // OpTaskRun, OpTaskStart, OpTaskGet, OpTaskStop
 	Tasks  []*task.Record `json:"tasks,omitempty"`  // OpTaskList, by session and number
 	Output *OutputChunk   `json:"output,omitempty"` // OpTaskOutput
+	Facts  *task.Facts    `json:"facts,omitempty"`  // OpTaskRecord
 }
 
 // OutputChunk is a piece of a task's output as the session printed it, unescaped. It is what

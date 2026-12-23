@@ -59,6 +59,8 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
   hyperbutler sandbox task wait [--timeout D] [--json] TASK...
       Exit code 0: all ended with code 0. 3: the timeout passed. 4: one ended in another way.
   hyperbutler sandbox task stop [--json] TASK   ends the program; the session goes on
+  hyperbutler sandbox record [--json] TASK   what a task did: what this computer saw of it, and
+      apart from that what the session says
   hyperbutler sandbox install [--msi FILE]
       Downloads and installs the agent sandbox image, a separate installer of about 260 MB
       that this release pins by hash; Windows asks for permission once. run and start offer
@@ -125,6 +127,8 @@ func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, 
 		return sandboxRun(in, rest, stdin, stdout, stderr)
 	case "task":
 		return sandboxTask(in, rest, stdout, stderr)
+	case "record":
+		return sandboxRecord(in, rest, stdout, stderr)
 	case "shell", "attach":
 		return sandboxTerm(in, sub, rest, stderr)
 	case "ls":

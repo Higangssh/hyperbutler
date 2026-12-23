@@ -5,6 +5,7 @@ package manager
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -1162,7 +1163,7 @@ func TestStrayTaskFiles(t *testing.T) {
 				}
 			})
 			left, err := filepath.Glob(filepath.Join(k.state, "*.task-*"))
-			if want := map[bool]int{true: 2, false: 0}[broken]; err != nil || len(left) != want {
+			if want := map[bool]int{true: 3, false: 0}[broken]; err != nil || len(left) != want {
 				t.Fatalf("broken record %v: %v, %v", broken, left, err)
 			}
 			if ls := k.must(Request{Op: OpTaskList}).Tasks; len(ls) != 0 {
@@ -1215,7 +1216,11 @@ func TestTasksKeepNoSecret(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			said := fmt.Sprintf("%+v %+v %s", *r.task("work"), rep, log.String())
+			facts, err := json.Marshal(r.facts("work", 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := fmt.Sprintf("%+v %+v %s %s", *r.task("work"), rep, log.String(), facts)
 			for _, e := range ents {
 				b, err := os.ReadFile(filepath.Join(r.state, e.Name()))
 				if err != nil {

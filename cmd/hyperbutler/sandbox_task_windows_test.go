@@ -203,6 +203,10 @@ func TestTaskUsage(t *testing.T) {
 		{"task", "stop"},
 		{"task", "stop", "a", "b"},
 		{"task", "stop", "fix/x"},
+		{"record"},
+		{"record", "a", "b"},
+		{"record", "fix/0"},
+		{"record", "--bogus", "fix"},
 	} {
 		if code, out, e := runCLI(t, append([]string{"sandbox"}, args...)...); code != 2 || out != "" || e == "" || strings.Contains(e, "start a manager") {
 			t.Errorf("%q: %d, stdout %q, stderr %q", args, code, out, e)
@@ -221,7 +225,7 @@ func TestTaskRequests(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HB_TEST_KEY", "sk-secret")
 	f := serveSandbox(t, pipe, func(req manager.Request) *manager.Reply {
-		return &manager.Reply{Task: exited("fix", 1, 0), Session: &manager.Info{Name: "fix"}}
+		return &manager.Reply{Task: exited("fix", 1, 0), Session: &manager.Info{Name: "fix"}, Facts: &task.Facts{Session: "fix", Task: 1, Mode: "dev"}}
 	})
 	for args, want := range map[string]manager.Request{
 		"task start fix codex exec --json": {Op: manager.OpTaskStart, Name: "fix", Argv: []string{"codex", "exec", "--json"}, LimitSeconds: 14400},
@@ -233,6 +237,8 @@ func TestTaskRequests(t *testing.T) {
 		"run --name fix --detach DIR true": {Op: manager.OpTaskRun, Name: "fix", Kept: true, Dir: dir, Argv: []string{"true"}, LimitSeconds: 14400},
 		"task stop fix/3":                  {Op: manager.OpTaskStop, Name: "fix", Task: 3},
 		"task stop fix":                    {Op: manager.OpTaskStop, Name: "fix"},
+		"record fix/2 --json":              {Op: manager.OpTaskRecord, Name: "fix", Task: 2, WaitMS: 25_000},
+		"record fix":                       {Op: manager.OpTaskRecord, Name: "fix", WaitMS: 25_000},
 		"task ls":                          {Op: manager.OpTaskList},
 		"task ls fix":                      {Op: manager.OpTaskList, Name: "fix"},
 	} {

@@ -74,33 +74,48 @@ func (c *Client) recv() (Msg, error) {
 // List returns the session's changed files. A path appears at most once, and the count
 // in the End frame must match.
 func (c *Client) List() ([]Msg, error) {
-	if err := c.send(Msg{Type: TypeList}); err != nil {
-		return nil, err
-	}
 	var out []Msg
 	seen := map[string]bool{}
-	for {
+	err := c.Each(func(m Msg) error {
+		if seen[m.Path] {
+			return bad("path listed twice")
+		}
+		seen[m.Path] = true
+		out = append(out, m)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Each calls fn with each file of the list as it comes. It keeps none, so a guest that sends as
+// many and as long names as it may costs no memory. It does not notice a path that comes twice.
+func (c *Client) Each(fn func(Msg) error) error {
+	if err := c.send(Msg{Type: TypeList}); err != nil {
+		return err
+	}
+	for n := 0; ; n++ {
 		m, err := c.recv()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		switch m.Type {
 		case TypeEntry:
-			if len(out) >= MaxEntries {
-				return nil, bad("more than %d entries", MaxEntries)
+			if n >= MaxEntries {
+				return bad("more than %d entries", MaxEntries)
 			}
-			if seen[m.Path] {
-				return nil, bad("path listed twice")
+			if err := fn(m); err != nil {
+				return err
 			}
-			seen[m.Path] = true
-			out = append(out, m)
 		case TypeEnd:
-			if int(m.Count) != len(out) {
-				return nil, bad("end says %d entries, got %d", m.Count, len(out))
+			if int(m.Count) != n {
+				return bad("end says %d entries, got %d", m.Count, n)
 			}
-			return out, nil
+			return nil
 		default:
-			return nil, bad("type %#x in a list", m.Type)
+			return bad("type %#x in a list", m.Type)
 		}
 	}
 }

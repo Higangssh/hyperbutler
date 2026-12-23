@@ -37,6 +37,8 @@ func NewStore(dir string) *Store { return &Store{dir: dir, patience: 5 * time.Se
 const (
 	kindRecord = "task"
 	kindTemp   = "tmp" // a record being written, or what a crash left of one
+	kindFacts  = "facts"
+	kindTemp2  = "facts-tmp" // the same for the facts
 	kindOutput = "out"
 )
 
@@ -50,7 +52,7 @@ type file struct {
 
 // A session's own name can look like a task's file: in "x.task-1.task-2.task" the session is
 // "x.task-1". What follows the last ".task-N." has no dot, so a name reads one way only.
-var fileRE = regexp.MustCompile(`^(` + sessionPattern + `)\.task-([1-9][0-9]{0,8})\.(?:(task|tmp)|out-(0|[1-9][0-9]{0,18}))$`)
+var fileRE = regexp.MustCompile(`^(` + sessionPattern + `)\.task-([1-9][0-9]{0,8})\.(?:(task|tmp|facts|facts-tmp)|out-(0|[1-9][0-9]{0,18}))$`)
 
 func parseFile(name string) (file, bool) {
 	m := fileRE.FindStringSubmatch(name)
@@ -127,11 +129,23 @@ func (s *Store) Save(r *Record) error {
 	if err != nil {
 		return fmt.Errorf("the record of task %d in %q: %w", r.Task, r.Session, err)
 	}
-	path := s.path(file{session: r.Session, task: r.Task, kind: kindRecord})
+	return s.write(file{session: r.Session, task: r.Task, kind: kindRecord}, kindTemp, b)
+}
+
+// SaveFacts writes what Facts.Encode returned for a task, as Save does.
+func (s *Store) SaveFacts(session string, n int, b []byte) error {
+	if err := checkTask(session, n); err != nil {
+		return err
+	}
+	return s.write(file{session: session, task: n, kind: kindFacts}, kindTemp2, b)
+}
+
+func (s *Store) write(to file, temp string, b []byte) error {
+	path := s.path(to)
 	mu, _ := s.saving.LoadOrStore(path, new(sync.Mutex))
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
-	tmp := s.path(file{session: r.Session, task: r.Task, kind: kindTemp})
+	tmp := s.path(file{session: to.session, task: to.task, kind: temp})
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // G304: a checked name in the user's own sandbox folder
 	if err != nil {
 		return err
@@ -154,6 +168,36 @@ func (s *Store) Save(r *Record) error {
 		_ = os.Remove(tmp)
 	}
 	return err
+}
+
+// LoadFacts reads a task's facts. The error is fs.ErrNotExist if there are none.
+func (s *Store) LoadFacts(session string, n int) (*Facts, error) {
+	if err := checkTask(session, n); err != nil {
+		return nil, err
+	}
+	b, err := readSmall(s.path(file{session: session, task: n, kind: kindFacts}), maxFacts)
+	if err != nil {
+		return nil, err
+	}
+	f, err := ParseFacts(b)
+	if err == nil && (f.Session != session || f.Task != n) {
+		err = fmt.Errorf("it is about task %d in %q", f.Task, f.Session)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+func readSmall(path string, limit int64) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() > limit {
+		return nil, errors.New("too large")
+	}
+	return os.ReadFile(path) //nolint:gosec // G304: a checked name in the user's own sandbox folder
 }
 
 // Load reads the records of a session, or of all of them for "", sorted by session and
@@ -183,14 +227,7 @@ func (s *Store) Load(session string) ([]*Record, []error) {
 }
 
 func (s *Store) read(f file) (*Record, error) {
-	fi, err := os.Stat(s.path(f))
-	if err != nil {
-		return nil, err
-	}
-	if fi.Size() > maxRecord {
-		return nil, errors.New("too large")
-	}
-	b, err := os.ReadFile(s.path(f))
+	b, err := readSmall(s.path(f), maxRecord)
 	if err != nil {
 		return nil, err
 	}

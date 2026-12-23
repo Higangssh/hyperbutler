@@ -187,6 +187,27 @@ says 0 too. Read the `diff`, then `apply`.
 terminal would act on. `--raw` prints the bytes as they came: do not send those to a terminal if
 you do not trust the session.
 
+### What a task did
+
+```powershell
+hyperbutler sandbox record fix            # the newest task of the session; fix/1 names one
+cmd /c "hyperbutler sandbox record fix --json > fix.json"
+```
+
+The record has two parts. **Seen by this computer**: the command, how long it ran, every name
+that the session looked up, connected to or was refused, and what you did afterwards: each `apply`
+with the files it wrote and their SHA-256, each fetched commit, each `allow`. **Claimed by the
+session**: the exit code and the files that it says it changed. A tricked or hostile program can
+make up the second part, but not the first.
+
+- In the `open` mode nothing is checked, so the record cannot say what the session reached.
+- A name in the list was let through. Whether a server answered, and what was sent, is not known.
+- If a terminal was open too, or an earlier task ran in the session, the traffic may be theirs.
+  The record says so.
+- It does not list the commands that the agent ran: only the session could say that.
+- A task's record goes when its session is removed, and only the newest 10 tasks are kept. Save
+  the JSON if you need it for longer.
+
 ## Bringing the work out
 
 ```powershell

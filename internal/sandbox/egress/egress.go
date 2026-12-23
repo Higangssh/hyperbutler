@@ -102,6 +102,7 @@ type Policy struct {
 	zones   map[string]*zone
 	pins    pinTable
 	blocked blockedLog
+	tally   *Tally // nil while nobody counts
 }
 
 // rule is what the entries for one exact name allow.
@@ -281,22 +282,23 @@ func (p *Policy) AllowQuery(name string, qtype uint16) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !ok {
-		p.blocked.add(name, KindQuery, now)
+		p.block(name, KindQuery, now)
 		return false
 	}
 	switch qtype {
 	case dns.TypeA, dns.TypeAAAA, dns.TypeCNAME:
 	default:
-		p.blocked.add(canon, KindQueryType, now)
+		p.block(canon, KindQueryType, now)
 		return false
 	}
 	switch p.admit(canon) {
 	case nameAllowed:
+		p.allow(canon, 0, now)
 		return true
 	case nameOverCap:
-		p.blocked.add(canon, KindWildcardCap, now)
+		p.block(canon, KindWildcardCap, now)
 	default:
-		p.blocked.add(canon, KindQuery, now)
+		p.block(canon, KindQuery, now)
 	}
 	return false
 }
@@ -309,16 +311,16 @@ func (p *Policy) Answer(name string, addrs []netip.Addr) []netip.Addr {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !ok {
-		p.blocked.add(name, KindQuery, now)
+		p.block(name, KindQuery, now)
 		return nil
 	}
 	switch p.admit(canon) {
 	case nameAllowed:
 	case nameOverCap:
-		p.blocked.add(canon, KindWildcardCap, now)
+		p.block(canon, KindWildcardCap, now)
 		return nil
 	default:
-		p.blocked.add(canon, KindQuery, now)
+		p.block(canon, KindQuery, now)
 		return nil
 	}
 	lan := false
@@ -332,7 +334,7 @@ func (p *Policy) Answer(name string, addrs []netip.Addr) []netip.Addr {
 			continue
 		}
 		if neverAnswered(a) || (!lan && localRange(a)) {
-			p.blocked.add(canon, KindPrivateAnswer, now)
+			p.block(canon, KindPrivateAnswer, now)
 			continue
 		}
 		p.pins.put(a, canon, now.Add(p.ttl), now)
@@ -352,7 +354,7 @@ func (p *Policy) Conn(dst netip.AddrPort) netstack.ConnDecision {
 	names := p.pins.live(addr, now)
 	if len(names) == 0 {
 		// By address only: one address on many ports is one line.
-		p.blocked.add(addr.String(), KindAddress, now)
+		p.block(addr.String(), KindAddress, now)
 		return netstack.ConnDeny
 	}
 	switch {
@@ -361,20 +363,22 @@ func (p *Policy) Conn(dst netip.AddrPort) netstack.ConnDecision {
 	case port == httpPort && p.mode == Dev:
 		return netstack.ConnInspect
 	case port == httpPort:
-		p.blocked.add(dst.String(), KindPort, now)
+		p.block(dst.String(), KindPort, now)
 		return netstack.ConnDeny
 	}
 	allowed := false
 	for _, name := range names {
 		if r := p.exact[name]; r != nil && r.ports[port] {
+			// Each name the address may stand for: nothing says which one was meant.
 			p.pins.put(addr, name, now.Add(p.ttl), now)
+			p.allow(name, port, now)
 			allowed = true
 		}
 	}
 	if allowed {
 		return netstack.ConnAllow
 	}
-	p.blocked.add(dst.String(), KindPort, now)
+	p.block(dst.String(), KindPort, now)
 	return netstack.ConnDeny
 }
 
@@ -395,15 +399,15 @@ func (p *Policy) Inspect(dst netip.AddrPort, first []byte) netstack.InspectResul
 			// stack could see that the server asked for it.
 			res = helloBad(KindBadHello)
 		}
-		r := p.decide(dst, res, KindServerName)
+		r := p.decide(dst, res, KindServerName, true)
 		if r == netstack.InspectAllow {
 			return netstack.InspectAllowTLS
 		}
 		return r
 	case dst.Port() == httpPort && p.mode == Dev:
-		return p.decide(dst, parseHTTPHead(first), KindHTTPHost)
+		return p.decide(dst, parseHTTPHead(first), KindHTTPHost, true)
 	}
-	return p.decide(dst, parsed{state: parseBad, kind: KindPort}, "")
+	return p.decide(dst, parsed{state: parseBad, kind: KindPort}, "", false)
 }
 
 // InspectReply implements netstack.Egress: only a HelloRetryRequest asks for more
@@ -422,14 +426,14 @@ func (p *Policy) InspectReply(_ netip.AddrPort, reply []byte) netstack.ReplyResu
 // first, for the same pins.
 func (p *Policy) InspectRetry(dst netip.AddrPort, next []byte) netstack.InspectResult {
 	if dst.Port() != httpsPort {
-		return p.decide(dst, parsed{state: parseBad, kind: KindPort}, "")
+		return p.decide(dst, parsed{state: parseBad, kind: KindPort}, "", false)
 	}
-	return p.decide(dst, parseRetryHello(next), KindServerName)
+	return p.decide(dst, parseRetryHello(next), KindServerName, false)
 }
 
 // decide turns a parser's result into a verdict: the name must be pinned for the address,
-// which an accepted connection renews.
-func (p *Policy) decide(dst netip.AddrPort, res parsed, nameKind string) netstack.InspectResult {
+// which an accepted connection renews. opens says that an accepted one is new.
+func (p *Policy) decide(dst netip.AddrPort, res parsed, nameKind string, opens bool) netstack.InspectResult {
 	if res.state == parseMore {
 		return netstack.InspectMore
 	}
@@ -438,15 +442,18 @@ func (p *Policy) decide(dst netip.AddrPort, res parsed, nameKind string) netstac
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if res.state != parseDone {
-		p.blocked.add(dst.String(), res.kind, now)
+		p.block(dst.String(), res.kind, now)
 		return netstack.InspectDeny
 	}
 	canon, ok := canonName(res.name)
 	if !ok || !p.pins.has(addr, canon, now) || !p.webAllowed(canon, dst.Port()) {
-		p.blocked.add(res.name, nameKind, now)
+		p.block(res.name, nameKind, now)
 		return netstack.InspectDeny
 	}
 	p.pins.put(addr, canon, now.Add(p.ttl), now)
+	if opens {
+		p.allow(canon, dst.Port(), now)
+	}
 	return netstack.InspectAllow
 }
 
@@ -455,7 +462,7 @@ func (p *Policy) UDP(dst netip.AddrPort) bool {
 	now := p.now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.blocked.add(dst.String(), KindUDP, now)
+	p.block(dst.String(), KindUDP, now)
 	return false
 }
 

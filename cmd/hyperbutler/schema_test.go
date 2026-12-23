@@ -144,6 +144,23 @@ func TestSchemaFields(t *testing.T) {
 	checkKeys(t, "sandbox task start and stop", schema.SandboxTask{Schema: 1, Task: tk}, taskKeys("task.", "schema", "task"))
 	checkKeys(t, "sandbox task ls", schema.SandboxTasks{Schema: 1, Tasks: []schema.Task{tk}}, taskKeys("tasks[].", "schema", "tasks"))
 	checkKeys(t, "sandbox task wait", schema.SandboxWait{Schema: 1, TimedOut: true, Tasks: []schema.Task{tk}}, taskKeys("tasks[].", "schema", "timedOut", "tasks"))
+	checkKeys(t, "sandbox record", schema.SandboxRecord{Schema: 1, Session: "s", Task: 1, Complete: true,
+		Seen: schema.RecordSeen{State: "s", Reason: "r", Detail: "d", Command: []string{"c"}, EnvNames: []string{"E"}, Started: now, Ended: now, Mode: "dev", Allow: []string{},
+			Network: &schema.RecordNetwork{Allowed: []schema.RecordAllowed{{Name: "n"}}, Blocked: []schema.RecordBlocked{{Name: "n"}}},
+			Allows:  []schema.RecordAllow{{At: now}}, Applies: []schema.RecordApply{{At: now, Files: []schema.RecordFile{{Path: "p", Kind: "added", SHA256: "h"}}}},
+			Fetches: []schema.RecordFetch{{At: now}}},
+		Claimed: schema.RecordClaimed{ExitCode: new(int32), Detail: "d", Changed: []schema.RecordChange{{Path: "p"}}}},
+		[]string{"schema", "session", "task", "complete", "seen", "claimed",
+			"seen.state", "seen.reason", "seen.detail", "seen.command", "seen.envNames", "seen.started", "seen.ended", "seen.ranSeconds", "seen.limitSeconds",
+			"seen.outputBytes", "seen.outputDropped", "seen.outputGap", "seen.mode", "seen.allow", "seen.others", "seen.network", "seen.eventsUnlisted",
+			"seen.network.allowed", "seen.network.allowedUnlisted", "seen.network.blocked", "seen.network.blockedUnlisted",
+			"seen.network.allowed[].name", "seen.network.allowed[].port", "seen.network.allowed[].count", "seen.network.allowed[].first", "seen.network.allowed[].last",
+			"seen.network.blocked[].name", "seen.network.blocked[].kind", "seen.network.blocked[].count", "seen.network.blocked[].first", "seen.network.blocked[].last",
+			"seen.allows", "seen.allows[].at", "seen.allows[].allow",
+			"seen.applies", "seen.applies[].at", "seen.applies[].review", "seen.applies[].files", "seen.applies[].unlisted",
+			"seen.applies[].files[].path", "seen.applies[].files[].kind", "seen.applies[].files[].sha256",
+			"seen.fetches", "seen.fetches[].at", "seen.fetches[].branch", "seen.fetches[].commit",
+			"claimed.exitCode", "claimed.detail", "claimed.changed", "claimed.changedUnlisted", "claimed.changed[].path", "claimed.changed[].kind"})
 	checkKeys(t, "sandbox run --detach", schema.SandboxRun{Schema: 1, Files: 1, Bytes: 1, Skipped: []schema.SandboxSkipped{{Path: "p", Reason: "r"}}, Task: tk,
 		Session: schema.SandboxSession{Name: "s", Dir: "d", Running: true, Kept: true, Mode: "dev", MemoryMB: 1, Created: now}},
 		taskKeys("task.", "schema", "session", "files", "bytes", "skipped", "skipped[].path", "skipped[].reason", "task",

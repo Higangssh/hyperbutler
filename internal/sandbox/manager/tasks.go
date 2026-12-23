@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/hyperbutler/internal/sandbox/ctl"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/review"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
 )
@@ -143,12 +144,19 @@ type taskRun struct {
 	took  chan struct{} // closed when the session has taken the command
 	dead  chan struct{} // closed when the program is known to have ended; see park
 	ended chan struct{} // closed when rec has the end
+	whole chan struct{} // closed when facts are complete, or will never be
 	hit   chan struct{} // gets a value when the stop script found something; follow tries at once
 	none  chan struct{} // closed when the stop script left nothing of a task whose terminal is lost
+
+	saving sync.Mutex // held while the facts are written, and taken before mu
 
 	mu  sync.Mutex
 	rec task.Record // session, number, command and names do not change
 	out *task.Output
+	// facts is nil for a task of an earlier manager until somebody asks. tally counts for it, and
+	// is nil in the open mode and after the end.
+	facts *task.Facts
+	tally *egress.Tally
 	// why is what ends the task's VM, if something does. The task ends of the first once the VM
 	// is gone. again, if set, is closed when nothing ends it any more.
 	why     []cause
@@ -209,6 +217,10 @@ func (t *taskRun) hasEnded() bool { return isClosed(t.ended) }
 func (t *taskRun) record() *task.Record {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.recordLocked()
+}
+
+func (t *taskRun) recordLocked() *task.Record {
 	r := t.rec
 	if t.vm != nil {
 		r.OutputBytes, r.OutputDropped = t.out.Counts()
@@ -222,7 +234,8 @@ func (t *taskRun) because(s task.State, r task.Reason) { t.why = append(t.why, c
 // end records the task's end. The caller holds t.mu, and only follow gets here.
 func (t *taskRun) end(s task.State, r task.Reason, code *int32, detail string) {
 	t.rec.State, t.rec.Reason, t.rec.ExitCode, t.rec.Detail = s, r, code, detail
-	t.rec.Ended = time.Now().UTC().Truncate(time.Second)
+	t.rec.Ended = stamp()
+	t.closeFacts()
 	close(t.ended)
 }
 
@@ -272,16 +285,24 @@ func (m *Manager) startTask(s *sess, req *Request) (*taskRun, error) {
 	t := &taskRun{
 		m: m, s: s, vm: s.vm, key: key, out: out,
 		sent: make(chan struct{}), took: make(chan struct{}), dead: make(chan struct{}), ended: make(chan struct{}),
-		hit: make(chan struct{}, 1), none: make(chan struct{}),
+		whole: make(chan struct{}), hit: make(chan struct{}, 1), none: make(chan struct{}),
 		rec: task.Record{
 			Session: name, Task: n, State: task.Running,
 			Command: task.RedactCommand(req.Argv), EnvNames: task.EnvNames(req.Env),
-			Started: time.Now().UTC().Truncate(time.Second), LimitSeconds: req.LimitSeconds,
+			Started: stamp(), LimitSeconds: req.LimitSeconds,
 		},
 	}
 	t.quit, t.hurry = context.WithCancel(context.Background())
+	t.openFacts()
 	// On disk before the command goes out: whatever happens next, the task is known.
-	if err := m.tasks.Save(t.record()); err != nil {
+	err = t.saveFacts()
+	if err == nil {
+		err = m.tasks.Save(t.record())
+	}
+	if err != nil {
+		if t.tally != nil {
+			t.tally.Stop()
+		}
 		t.hurry()
 		_ = out.Close(t.quit)
 		return nil, fmt.Errorf("save the task's record: %w", err)
@@ -355,6 +376,7 @@ func (m *Manager) taskStart(ctx context.Context, s *sess, req *Request) (Reply, 
 	if err := m.checkJob(req); err != nil {
 		return Reply{}, err
 	}
+	s.waitWhole(ctx)
 	s.mu.Lock()
 	if s.vm == nil || s.vm.ended() {
 		s.mu.Unlock()
@@ -548,6 +570,7 @@ func (t *taskRun) follow(start ctl.TermRequest) {
 			return
 		case req.Attach == "" && (refused(err) || errors.Is(err, errNotSent)):
 			t.mu.Lock()
+			t.facts.DetailClaimed = refused(err)
 			t.end(task.NotStarted, "", nil, review.Shorten(err.Error(), maxDetail))
 			t.mu.Unlock()
 			return
@@ -886,36 +909,44 @@ func (t *taskRun) keep() {
 			t.m.log.Warn("a task's output", "session", t.rec.Session, "task", t.rec.Task, "err", err)
 		}
 	})
+	t.wg.Go(t.finishFacts)
 	t.saveEnd(flushed)
 }
 
+// save saves the record, and the facts if they are in memory.
 func (t *taskRun) save() bool {
-	err := t.m.tasks.Save(t.record())
+	err := errors.Join(t.m.tasks.Save(t.record()), t.saveFacts())
 	if err != nil {
 		t.m.log.Warn("save a task's record", "session", t.rec.Session, "task", t.rec.Task, "err", err)
 	}
 	return err == nil
 }
 
-// saveEnd saves the end at once, and again when all output that the disk takes is on it. What
-// cannot be saved is tried again every minute, for as long as the manager runs.
+// saveEnd saves the end at once, and again when the facts are complete and when all output that
+// the disk takes is on it. What cannot be saved is tried again every minute, for as long as the
+// manager runs.
 func (t *taskRun) saveEnd(flushed <-chan struct{}) {
 	tick := time.NewTicker(saveEvery)
 	defer tick.Stop()
 	for {
-		final := isClosed(flushed)
-		if t.save() && final {
+		outDone, factsDone := isClosed(flushed), isClosed(t.whole)
+		if t.save() && outDone && factsDone {
 			break
 		}
-		more := flushed
-		if final {
+		more, whole := flushed, (<-chan struct{})(t.whole)
+		if outDone {
 			more = nil
+		}
+		if factsDone {
+			whole = nil
 		}
 		select {
 		case <-more:
+		case <-whole:
 		case <-tick.C:
 		case <-t.quit.Done():
 			<-flushed
+			<-t.whole
 			t.save()
 			return
 		}
@@ -942,7 +973,7 @@ func (m *Manager) loadTasks() {
 		if s == nil {
 			continue
 		}
-		t := &taskRun{m: m, s: s, rec: *r, sent: over, took: over, ended: over}
+		t := &taskRun{m: m, s: s, rec: *r, sent: over, took: over, ended: over, whole: over}
 		t.quit, t.hurry = context.WithCancel(context.Background())
 		s.tasks.add(t)
 		if r.State == task.Running {

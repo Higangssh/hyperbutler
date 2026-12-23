@@ -83,14 +83,11 @@ func (s *Session) Review(ctx context.Context, sent map[string]copyin.Copied) ([]
 	if maxTotal == 0 {
 		maxTotal = DefaultMaxTotal
 	}
-	c, err := s.Changes.DialContext(ctx)
+	wc, done, err := s.changes(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("session changes port: %w", err)
+		return nil, err
 	}
-	defer func() { _ = c.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
-	defer stop()
-	wc := wire.NewClient(c)
+	defer done()
 	list, err := wc.List()
 	if err != nil {
 		return nil, err
@@ -133,6 +130,27 @@ func (s *Session) Review(ctx context.Context, sent map[string]copyin.Copied) ([]
 	}
 	sort.SliceStable(items, func(i, j int) bool { return (items[i].Risk != "") && (items[j].Risk == "") })
 	return items, nil
+}
+
+// changes connects to the port for the list. done ends the connection.
+func (s *Session) changes(ctx context.Context) (_ *wire.Client, done func(), _ error) {
+	c, err := s.Changes.DialContext(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("session changes port: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	return wire.NewClient(c), func() { stop(); _ = c.Close() }, nil
+}
+
+// EachChange calls fn with each entry of the session's list of changes. It is the guest's word: no
+// file is read, and none of the list is kept (wire.Client.Each).
+func (s *Session) EachChange(ctx context.Context, fn func(wire.Msg)) error {
+	wc, done, err := s.changes(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return wc.Each(func(m wire.Msg) error { fn(m); return nil })
 }
 
 // Accepted returns the changes of the items the user accepted, by path. An item that
