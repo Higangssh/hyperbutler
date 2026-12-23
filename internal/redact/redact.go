@@ -89,7 +89,7 @@ var (
 	reBareUser = regexp.MustCompile(`(?:^|[\s"'=,;(\[{<])([^\s"'=,;:/@<>\\(\[{]+:[^\s"'<>\\/]*)@`)
 	// Header: value, to the end of the line or a quote.
 	reHeader = regexp.MustCompile(`(?i)(?:proxy-)?authorization|x-registry-auth|x-registry-config|set-cookie|cookie|x-api-key`)
-	reHdrVal = regexp.MustCompile(`^(?:["']?[ \t]*[:=][ \t]*["']?)([^"'\r\n]*)`)
+	reHdrSep = regexp.MustCompile(`^["']?[ \t]*[:=][ \t]*["']?`)
 	// '=' anywhere: a token is not always base64 with padding at the end only.
 	reBearer = regexp.MustCompile(`(?i)\bbearer[ \t]+([a-z0-9._~+/=\-]+)`)
 	// A JSON member: "key": "value" or "key": scalar.
@@ -97,18 +97,19 @@ var (
 	// The same, JSON-escaped inside a string (a log line that quotes a JSON document).
 	reEscKV = regexp.MustCompile(`\\+"([^"\\]{1,64})\\+"\s*:\s*(\\+"[^"]*?\\+"|[^\s,}\]"\\]+)`)
 	// key=value, key = value, key="value" and key='value' (slog, URL queries, the
-	// environment, shell and command lines: export DOCKER_PASSWORD='x').
-	reEqKV = regexp.MustCompile(`([A-Za-z0-9_.\-]{1,64})[ \t]*=[ \t]*("(?:[^"\\]|\\.)*"|'[^']*'|[^\s&"',;]+)`)
+	// environment, shell and command lines: export DOCKER_PASSWORD='x'). The value is not
+	// in the expression: see assigned.
+	reEqKey = regexp.MustCompile(`([A-Za-z0-9_.\-]{1,64})[ \t]*=[ \t]*`)
 	// key: value, key:value and key : value, as in YAML or an error message.
-	reColonKV = regexp.MustCompile(`([A-Za-z0-9_.\-]{1,64})[ \t]*:[ \t]*("(?:[^"\\]|\\.)*"|'[^']*'|[^\s"',;]+)`)
+	reColonKey = regexp.MustCompile(`([A-Za-z0-9_.\-]{1,64})[ \t]*:[ \t]*`)
 	// --password VALUE. The value may start with '-' ("--password -x"): only a secret
 	// flag's value is redacted, so taking the next flag for one costs nothing.
 	reFlag = regexp.MustCompile(`(?i)(--?[a-z0-9\-]{1,64})[ \t]+("(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+)`)
 	// docker login's -p and -u (and -p=x, -pVALUE). Short flags mean different things to
 	// different commands (-p 8080:80 publishes a port), so this rule runs only on lines
 	// with the word login.
-	reLogin     = regexp.MustCompile(`(?i)\blogin\b`)
-	reLoginFlag = regexp.MustCompile(`(?:^|[\s"'])-[pu](?:[ \t]*=?[ \t]*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+)`)
+	// (loginFlags).
+	reLogin = regexp.MustCompile(`(?i)\blogin\b`)
 	// A JSON member split across lines (text that is not one JSON document: a log, a
 	// truncated file): a secret key at the end of a line...
 	reTrailKey = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"[ \t]*(:?)[ \t]*\r?\n?$`)
@@ -134,22 +135,16 @@ var lineRules = []struct {
 		return strings.Contains(raw, "_") || strings.Contains(raw, "-") ||
 			strings.Contains(raw, "AKIA") || strings.Contains(raw, "ASIA") || strings.Contains(raw, "AIza")
 	}, whole(reToken)},
-	{func(raw, _ string) bool { return strings.Contains(raw, "@") }, group(reURLUser, 1)},
-	{func(raw, _ string) bool { return strings.Contains(raw, "@") }, group(reBareUser, 1)},
+	{func(raw, _ string) bool { return strings.Contains(raw, "@") }, groupOnce(reURLUser, 1)},
+	{func(raw, _ string) bool { return strings.Contains(raw, "@") }, groupOnce(reBareUser, 1)},
 	{func(_, norm string) bool { return strings.Contains(norm, "bearer") }, group(reBearer, 1)},
-	{hasKeyNeedle, func(s string, add func(lo, hi int)) {
-		for _, m := range reHeader.FindAllStringIndex(s, -1) {
-			if v := reHdrVal.FindStringSubmatchIndex(s[m[1]:]); v != nil && v[3] > v[2] {
-				add(m[1]+v[2], m[1]+v[3])
-			}
-		}
-	}},
+	{hasKeyNeedle, headers},
 	{hasKeyNeedle, keyed(reJSONKV)},
 	{hasKeyNeedle, keyed(reEscKV)},
-	{hasKeyNeedle, keyed(reEqKV)},
-	{hasKeyNeedle, keyed(reColonKV)},
+	{hasKeyNeedle, assigned(reEqKey, "&\"',; \t\n\f\r")},
+	{hasKeyNeedle, assigned(reColonKey, "\"',; \t\n\f\r")},
 	{hasKeyNeedle, keyed(reFlag)},
-	{func(raw, norm string) bool { return strings.Contains(norm, "login") && reLogin.MatchString(raw) }, quoted(reLoginFlag, 1)},
+	{func(raw, norm string) bool { return strings.Contains(norm, "login") && reLogin.MatchString(raw) }, loginFlags},
 }
 
 func hasKeyNeedle(_, norm string) bool {
@@ -204,6 +199,91 @@ func group(re *regexp.Regexp, g int) rule {
 	}
 }
 
+// groupOnce is group for an expression whose matches inside an earlier one's submatch g
+// could only find a part of it. Looking for those takes quadratic time in a line like
+// ",a:b@,a:b@".
+func groupOnce(re *regexp.Regexp, g int) rule {
+	return func(s string, add func(lo, hi int)) {
+		for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
+			if m[2*g+1] > m[2*g] {
+				add(m[2*g], m[2*g+1])
+			}
+		}
+	}
+}
+
+// headers redacts what follows the name of a secret header, to the end of the line or a
+// quote. A name inside such a value has the same end, so its value is not read again.
+func headers(s string, add func(lo, hi int)) {
+	end := 0
+	for _, m := range reHeader.FindAllStringIndex(s, -1) {
+		sep := reHdrSep.FindStringIndex(s[m[1]:])
+		if sep == nil {
+			continue
+		}
+		lo := m[1] + sep[1]
+		if lo < end {
+			continue
+		}
+		if end = nextOf(s, lo, "\"'\r\n"); end > lo {
+			add(lo, end)
+		}
+	}
+}
+
+// assigned redacts the value after every match of re (a key and its separator) whose
+// submatch 1 is a secret key: a quoted string, or everything up to one of stops. In
+// "a=b=c" both b=c and c are values. They have the same end, which is looked for once: a
+// line of nothing but "token=" would take quadratic time otherwise.
+func assigned(re *regexp.Regexp, stops string) rule {
+	return func(s string, add func(lo, hi int)) {
+		end, done := 0, 0 // the end of the last unquoted value, and of the last redacted one
+		for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
+			lo := m[1]
+			if lo == len(s) || !IsSecretKey(s[m[2]:m[3]]) {
+				continue
+			}
+			if c := s[lo]; c == '"' || c == '\'' {
+				if hi := quotedEnd(s, lo); hi > 0 {
+					addValue(s, lo, hi, add)
+				}
+				continue
+			}
+			if lo >= end {
+				end = nextOf(s, lo, stops)
+			}
+			if end > lo && end != done {
+				addValue(s, lo, end, add)
+				done = end
+			}
+		}
+	}
+}
+
+// nextOf is the index of the first of chars in s at or after from, or len(s).
+func nextOf(s string, from int, chars string) int {
+	if i := strings.IndexAny(s[from:], chars); i >= 0 {
+		return from + i
+	}
+	return len(s)
+}
+
+// quotedEnd is the index after the quoted string that starts at lo, or 0 if it does not
+// end. A backslash escapes in double quotes only.
+func quotedEnd(s string, lo int) int {
+	for i := lo + 1; i < len(s); i++ {
+		switch {
+		case s[i] == s[lo]:
+			return i + 1
+		case s[i] == '\\' && s[lo] == '"':
+			if i++; i < len(s) && s[i] == '\n' {
+				return 0
+			}
+		}
+	}
+	return 0
+}
+
 // keyed redacts submatch 2 (the value) of every match of re whose submatch 1 is a
 // secret key. A quoted value keeps its quotes.
 func keyed(re *regexp.Regexp) rule {
@@ -216,14 +296,64 @@ func keyed(re *regexp.Regexp) rule {
 	}
 }
 
-// quoted redacts submatch g of every match of re, keeping its quotes.
-func quoted(re *regexp.Regexp, g int) rule {
-	return func(s string, add func(lo, hi int)) {
-		overlapping(re, s, g, func(m []int) {
-			if m[2*g] >= 0 {
-				addValue(s, m[2*g], m[2*g+1], add)
+// loginFlags redacts the value of every -p and -u that stands at the start of the line,
+// after a space or a quote, or at the start of another one's value: in `-p-p"x y"` the
+// password is all of it. Values that end at the same place are read once, as in assigned.
+func loginFlags(s string, add func(lo, hi int)) {
+	isFlag := func(i int) bool { return i+1 < len(s) && s[i] == '-' && (s[i+1] == 'p' || s[i+1] == 'u') }
+	blanks := func(i int) int {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		return i
+	}
+	end, done := 0, 0
+	// value redacts the value that starts at lo and reports whether there is one.
+	value := func(lo int) bool {
+		if lo == len(s) {
+			return false
+		}
+		if s[lo] == '"' || s[lo] == '\'' {
+			hi := quotedEnd(s, lo)
+			if hi > 0 {
+				addValue(s, lo, hi, add)
 			}
-		})
+			return hi > 0
+		}
+		if lo >= end {
+			e := nextOf(s, lo, "\"' \t\n\f\r")
+			if e == lo {
+				return false // end stays: the caller tries an earlier place next
+			}
+			end = e
+		}
+		if end != done {
+			addValue(s, lo, end, add)
+			done = end
+		}
+		return true
+	}
+	for at := 0; at < len(s); {
+		if !isFlag(at) {
+			i := nextOf(s, at, "\"' \t\n\f\r")
+			at = i + 1
+			if !isFlag(at) {
+				continue
+			}
+		}
+		lo := blanks(at + 2)
+		eq := lo
+		if lo < len(s) && s[lo] == '=' {
+			lo = blanks(lo + 1)
+		}
+		switch {
+		case value(lo):
+			at = lo
+		case eq < lo && value(eq): // -p= and nothing after it
+			at = eq
+		default:
+			at++
+		}
 	}
 }
 

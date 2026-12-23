@@ -53,6 +53,9 @@ func TestString(t *testing.T) {
 		{`password: '` + s3 + `'`, `password: '[REDACTED]'`},
 		{`docker login -u bob -p ` + s3 + ` reg.example`, `docker login -u [REDACTED] -p [REDACTED] reg.example`},
 		{`docker login -p=` + s3 + ` reg`, `docker login -p=[REDACTED] reg`},
+		{`docker login -p-p"x ` + s3 + `" reg`, `docker login -p[REDACTED]"[REDACTED]" reg`},
+		{`docker login -p-u=-p "x ` + s3 + `" reg`, `docker login -p[REDACTED] "[REDACTED]" reg`},
+		{`docker login -p= `, `docker login -p[REDACTED] `},
 		{`docker login --username bob --password -` + s3, `docker login --username bob --password [REDACTED]`},
 		{`--password "a b ` + s3 + `"`, `--password "[REDACTED]"`},
 		{"{\n  \"password\":\n    \"" + s3 + "\",\n  \"x\": 1\n}", "{\n  \"password\":\n    \"[REDACTED]\",\n  \"x\": 1\n}"},
@@ -100,9 +103,12 @@ func TestLongLines(t *testing.T) {
 		return time.Since(t0)
 	}
 	for _, unit := range []string{`"token":"x",`, `token=x `, `"a":`, `"`, `\"auth\":\"x\" `, `http://a:b@`, `--token x `, `a:b@ `,
-		`password = 'x' `, `token : x `, `login -p x `, `-p `, `"password":` + "\n", `'`, `password='`} {
+		`password = 'x' `, `token : x `, `login -p x `, `-p `, `"password":` + "\n", `'`, `password='`,
+		// One value to the end of the line, with a key in it again and again.
+		`token=`, `token:`, `cookie:`, `cookie:a=`, `,a:b@`, `token=\`, `-p`, `-p=`, `-p-u`, `-p"\"`} {
 		n := (1 << 20) / len(unit)
-		small, large := timeOf(strings.Repeat(unit, n/4)), timeOf(strings.Repeat(unit, n))
+		// The word login turns on the rule for -p and -u.
+		small, large := timeOf("login "+strings.Repeat(unit, n/4)), timeOf("login "+strings.Repeat(unit, n))
 		if large > 8*small+50*time.Millisecond {
 			t.Errorf("%q: x %d took %v, x %d took %v: more than linear", unit, n/4, small, n, large)
 		}

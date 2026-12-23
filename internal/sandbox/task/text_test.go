@@ -320,3 +320,39 @@ func TestRequestLimits(t *testing.T) {
 		})
 	}
 }
+
+// FuzzRedactCommand: whatever stands around it, a secret where RedactCommand knows one does
+// not come through, no argument gets lost, and the result fits a record.
+func FuzzRedactCommand(f *testing.F) {
+	f.Add("codex\nexec", " x", "fix the test")
+	f.Add("docker\nlogin\n-p", "\"'=", "--token")
+	f.Add("a=b=c\n--api-key", "\n:@", "-u")
+	f.Fuzz(func(t *testing.T, before, tail, after string) {
+		const marker = "hunter2Zq"
+		secret := marker + tail
+		split := func(s string) []string { return strings.Split(s, "\n") }
+		for _, holder := range [][]string{
+			{"--api-key", secret}, {"--api-key=" + secret}, {"API_KEY=" + secret}, {"--env=API_KEY=" + secret},
+			{"-u", "bob:" + secret}, {"-ubob:" + secret},
+		} {
+			in := slices.Concat(split(before), holder, split(after))
+			if len(in) > MaxArgs || strings.Contains(before+after, marker) {
+				return
+			}
+			got := RedactCommand(in)
+			size := 0
+			for _, a := range got {
+				size += len(a)
+				if strings.Contains(a, marker) {
+					t.Fatalf("RedactCommand(%q) kept the secret: %q", in, got)
+				}
+				if !utf8.ValidString(a) {
+					t.Fatalf("RedactCommand(%q) is not UTF-8: %q", in, got)
+				}
+			}
+			if len(got) != len(in) || size > maxCommand {
+				t.Fatalf("RedactCommand(%q): %d arguments of %d, %d bytes", in, len(got), len(in), size)
+			}
+		}
+	})
+}
