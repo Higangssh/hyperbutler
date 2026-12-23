@@ -23,26 +23,21 @@ directly through the Windows Host Compute Service (the API WSL 2 uses), runs doc
 and lets the stock `docker` CLI and Docker Compose talk to it. No WSL, no Docker Desktop.
 
 > [!NOTE]
-> **[v0.3.0](https://github.com/Higangssh/hyperbutler/releases/tag/v0.3.0)** is the latest
-> release. It runs dockerd and containerd built without PIE (less memory), names other
-> programs that listen on a published port, and bounds the BuildKit cache. It passed a
-> 24-hour soak (303,833 docker commands, none failed) and works end to end on Windows 11
-> Home. Some release tests have not run yet, among them an install on a clean PC and a real
-> sleep test; [status](docs/status.md) and the [release checklist](docs/release.md) list
-> them. Early software: try it, report what breaks.
->
-> **[v0.4.0-rc.3](https://github.com/Higangssh/hyperbutler/releases/tag/v0.4.0-rc.3)**, a
-> pre-release, has the security fixes of Docker Engine 29.10.2 and adds [managed policy for
-> IT departments](docs/policy.md) (a registry allow-list enforced inside the VM, among
-> others) and a Japanese window. It passed its
-> 24-hour soak (259,143 docker commands, none failed); v0.4.0 follows with two fixes in the
-> agent sandbox.
+> **[v0.4.0](https://github.com/Higangssh/hyperbutler/releases/tag/v0.4.0)** is the latest
+> release. It has the security fixes of Docker Engine 29.10.2, starts again after a power loss,
+> and adds [managed policy for IT departments](docs/policy.md) (a registry allow-list enforced
+> inside the VM, among others) and a Japanese window. **If you use the agent sandbox, update:**
+> older versions could delete a file here that the session had only renamed in letter case. Its
+> release candidate passed a 24-hour soak (259,143 docker commands, none failed), and it works
+> end to end on Windows 11 Home. Some release tests have not run yet, among them an install on
+> a clean PC and a real sleep test; [status](docs/status.md) and the [release
+> checklist](docs/release.md) list them. Early software: try it, report what breaks.
 
 ## Highlights
 
 - **No WSL.** The VM runs on Hyper-V's Host Compute Service. WSL can stay off, and its updates
   never touch hyperbutler.
-- **Light.** 319 MiB of memory at idle with the broker service, a 145 MB download, 273 MB
+- **Light.** 319 MiB of memory at idle with the broker service, a 149 MB download, 273 MB
   installed (most of it the bundled docker CLI and its plugins).
 - **Disk space comes back by itself.** Delete images and the data disk shrinks. No
   compaction, no admin step.
@@ -66,8 +61,8 @@ script, one engine at a time ([method and raw data](docs/compare-docker-desktop.
 | | hyperbutler | Docker Desktop 4.97 (WSL 2) |
 |---|---|---|
 | Needs WSL | **no** | yes |
-| Download | **145 MB** (v0.3.0; v0.4.0-rc.3: 149 MB) | 592 MB (+351 MB WSL) |
-| Installed size | **273 MB** (v0.4.0-rc.3, without the sandbox image) | about 6.7 GB |
+| Download | **149 MB** (v0.4.0) | 592 MB (+351 MB WSL) |
+| Installed size | **273 MB** (v0.4.0, without the sandbox image) | about 6.7 GB |
 | Start until a container runs | **2.5 s** | 5.6 s |
 | Idle memory, VM running | **319 MiB** (with the broker service, v0.1.0-rc.1) | 1.7–2.7 GB |
 | Disk 5 min after deleting ~5 GB of images | **1.5 GiB**, given back automatically | 6.8 GiB, kept |
@@ -108,7 +103,7 @@ Everything else, from published ports to troubleshooting, is in the [docs](docs/
 **Docker CLI and Compose.** The bundled `docker` CLI and the compose and buildx plugins are
 built from pinned source; your own docker CLI works too. Builds, healthchecks, service names, named volumes,
 bind mounts and published ports are tested end to end (`bench/compose`), and since
-v0.4.0-rc.1 a nightly run checks 62 docker CLI commands, Compose, Testcontainers, the
+v0.4.0 a nightly run checks 62 docker CLI commands, Compose, Testcontainers, the
 Docker SDKs and Dev Containers ([ADR 0012](docs/adr/0012-conformance-runs-on-a-local-schedule.md)).
 [More](docs/usage.md#the-docker-cli-compose-and-docker-desktop)
 
@@ -126,7 +121,7 @@ restarting the VM. [More](docs/usage.md#settings)
 
 **The window.** `hyperbutler gui` shows the engine, containers by Compose project with their
 logs, storage, settings and troubleshooting, in English, Korean or Japanese (Japanese since
-v0.4.0-rc.1). It makes no network requests. [docs/gui.md](docs/gui.md)
+v0.4.0). It makes no network requests. [docs/gui.md](docs/gui.md)
 
 **AI tools (MCP).** `hyperbutler mcp` lets an MCP client (your editor's AI assistant) read
 status, containers, logs and disk use. Starting, stopping and deleting need flags you add,
@@ -171,10 +166,10 @@ The session image is a separate download of about 270 MB, on first use.
 
 A Group Policy template (`dist/admx/`), for Group Policy or Intune, sets the registries images
 may come from, registry mirrors, the proxy and certificates dockerd uses, and a few switches,
-for every PC at once. Since v0.4.0-rc.1 the registry allow-list and `BlockImageLoad` are
+for every PC at once. The registry allow-list and `BlockImageLoad` are
 enforced inside the VM, whatever the user changes on Windows, and `DisableSandbox` by the
 broker service; the other policies keep honest users on the approved path but do not stop one
-who means to get around them. In v0.3.0 all of it is advisory.
+who means to get around them. It is new in v0.4.0.
 [docs/policy.md](docs/policy.md) says what it does and does not stop.
 
 ## How it works
