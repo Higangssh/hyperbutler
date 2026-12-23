@@ -326,6 +326,23 @@ soak runs separately and its result goes here.
       the Docker 29.10 security fixes, a guest change that needs its own soak. The soak
       now records how many threads the Go runtime owns (`go_threads`) and the
       thread-creation profile, to settle the question.
+  - **Second 24 h run for v0.4.0**, 2026-12-22 16:46 to 2026-12-23 16:46 KST, v0.4.0-rc.3
+    from its release zip, not installed: the engine ran through rc.3's own broker in the
+    foreground, not the installed service. Started by a one-shot scheduled task under a
+    headless console, 1 h warm-up (23 h window), bind mounts and a published port: 259143
+    docker commands, 0 failed. The soak tool reported **PASS** on every judged metric:
+    `private_bytes_adj` +0.81 MiB against an allowed 2.3 MiB, `heap_inuse` +0.20 MiB against
+    1.6 MiB, goroutines and threads +0, handles +12.3 against 21.7, vmmem +6.1 MiB against
+    64 MiB, vmwp and broker handles flat, broker private bytes +0.32 MiB against 5.4 MiB.
+    - The threads were 31 from the end of the warm-up and 32 from 11.3 h on; at that point
+      the Go runtime's own count (`go_threads`) went from 30 to 31. So the one that stayed is
+      the runtime's, as assumed after the first run.
+    - The working set is reported, not judged. It was 41 to 44 MiB for 12 h and 50 to 52 MiB
+      after the guard's second trim (12 h 53 min). Private bytes (89 to 92 MiB) and the heap
+      did not move with it, and the heap profile has no new owner. The trims came at
+      2 h 10 min, 12 h 53 min and 20 h 31 min.
+    - **Accepted for v0.4.0** (2026-12-23), which is rc.3 with two fixes in the agent
+      sandbox; the engine, the broker and the guest are the same. The engine through the installed broker service had its 24 h in the first run.
 - [ ] The 45 MB working set seen under the soak workload is profiled and explained
   (ADR 0003, Consequences) before any memory budget is claimed.
 - [x] `go test -race ./...` and the goleak meta-test pass on Windows and Linux (CI).

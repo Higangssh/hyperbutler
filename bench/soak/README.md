@@ -31,7 +31,8 @@ or the VM, grows over time.
   `internal/diag` endpoint its goroutine count and Go heap in use. When the HCS access broker
   service (`hyperbutler-broker.exe`, ADR 0004) runs, its private bytes and handle count
   are sampled and judged too (`-broker-abs`, `-broker-rel`; handles with the engine's
-  limits), and the run fails if the service stops or restarts. The CSV also records,
+  limits), and the run fails if it stops or restarts. `-broker-pid` names it when a second one
+  runs, such as a release candidate's own broker in the foreground next to the installed service. The CSV also records,
   unjudged, heap alloc, idle, released, stacks, Go `Sys`, the GC count, how many of
   the engine's threads the Go runtime owns (`go_threads`: a step there is a thread the
   runtime added for a blocking call and keeps, not one Windows or a DLL started), and any

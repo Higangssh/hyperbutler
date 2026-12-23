@@ -25,7 +25,7 @@ import (
 type config struct {
 	docker, host, imageTar, image string
 	process                       string
-	pid                           uint
+	pid, brokerPID                uint
 	vmmemPID, vmwpPID             int
 	diagPipe                      string
 	duration                      time.Duration
@@ -66,6 +66,7 @@ func parseFlags() (*config, error) {
 	fs.UintVar(&c.pid, "pid", 0, "attach mode: PID of the target process (0: the single running -process)")
 	fs.IntVar(&c.vmmemPID, "vmmem-pid", 0, "attach mode: PID of the VM's vmmem process (0: the single running vmmem, -1: don't sample)")
 	fs.IntVar(&c.vmwpPID, "vmwp-pid", -1, "attach mode: PID of the VM's vmwp process (-1: don't sample)")
+	fs.UintVar(&c.brokerPID, "broker-pid", 0, "PID of the hyperbutler-broker.exe that serves the engine, such as one run in the foreground next to the installed service (0: the single running one)")
 	fs.StringVar(&c.diagPipe, "diag-pipe", "", `target's internal/diag endpoint (launch mode: default \\.\pipe\hyperbutler-soak-<pid>, started with the engine; attach mode: required, "none" skips goroutine and heap samples)`)
 	fs.StringVar(&c.shareDir, "share-dir", "", `Windows directory to bind-mount in the loop (docker run -v DIR:/mnt); "none" leaves bind mounts out (required)`)
 	fs.IntVar(&c.port, "port", 18480, "first host port of the published-port step (-p PORT:8080), 0 leaves it out; it rotates through 8 ports")
@@ -186,21 +187,32 @@ type target struct {
 	broker              uint32 // the HCS access broker service, 0 when none runs
 }
 
-// findBroker returns the PID of the one running broker service, or 0 when none runs
-// (the zip, or developer mode).
-func findBroker() (uint32, error) {
+// findBroker returns the PID of the broker to sample: want, or if that is 0 the one that runs.
+// It is 0 when none runs (the zip, or developer mode).
+func findBroker(want uint) (uint32, error) {
 	ps, err := hostmon.Snapshot()
 	if err != nil {
 		return 0, err
 	}
-	switch pids := hostmon.ByName(ps, hostmon.BrokerName); len(pids) {
-	case 0:
-		return 0, nil
-	case 1:
-		return pids[0], nil
-	default:
-		return 0, fmt.Errorf("%d %s processes run; expected one service", len(pids), hostmon.BrokerName)
+	return pickBroker(hostmon.ByName(ps, hostmon.BrokerName), want)
+}
+
+func pickBroker(pids []uint32, want uint) (uint32, error) {
+	if want != 0 {
+		for _, pid := range pids {
+			if uint(pid) == want {
+				return pid, nil
+			}
+		}
+		return 0, fmt.Errorf("-broker-pid %d is no running %s", want, hostmon.BrokerName)
 	}
+	switch {
+	case len(pids) == 0:
+		return 0, nil
+	case len(pids) == 1:
+		return pids[0], nil
+	}
+	return 0, fmt.Errorf("%d %s processes run (%v); say which one serves the engine with -broker-pid", len(pids), hostmon.BrokerName, pids)
 }
 
 func logf(format string, a ...any) {
@@ -314,7 +326,7 @@ func run() (err error) {
 		return err
 	}
 
-	if tg.broker, err = findBroker(); err != nil {
+	if tg.broker, err = findBroker(c.brokerPID); err != nil {
 		return err
 	}
 	if tg.broker == 0 {
@@ -374,7 +386,7 @@ func run() (err error) {
 		_ = csvw.Write(append(append([]string{"t_seconds"}, metrics...), extraColumns...))
 	}
 
-	fmt.Printf("soak: broker service PID %d\n", tg.broker)
+	fmt.Printf("soak: broker PID %d\n", tg.broker)
 	fmt.Printf("soak: engine PID %d, vmmem PID %d, vmwp PID %d, diag %q, bind mounts %q, port %d, %s (warm-up %s), sample every %s\n",
 		tg.engine, tg.vmmem, tg.vmwp, c.diagPipe, c.shareDir, c.port, c.duration, c.warmup, c.interval)
 

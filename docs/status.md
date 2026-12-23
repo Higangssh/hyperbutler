@@ -138,8 +138,17 @@ bind mount, and sandbox sessions with `diff` and `apply`. CVE-2026-135124 itself
 reproduced. Before publishing, the release's own zip passed `start`, `hello-world`, a bind
 mount, a published port, `docker build`, Compose, a restart and a sandbox session, and through
 its broker in the foreground a start, a bind mount, a published port and a sandbox session. Its
-MSIs were unpacked and compared with what was tested, not installed. The 24 h soak has not run
-yet; it gates v0.4.0.
+MSIs were unpacked and compared with what was tested, not installed. Its 24 h soak
+(2026-12-22 to 12-23, from the zip with its broker in the foreground, 259,143 docker commands,
+none failed) passed on every judged metric ([release.md](release.md)).
+
+Found after it, and in every release with `hyperbutler sandbox` (v0.2.0 to v0.4.0-rc.3): when a
+session changed only the letter case of a file name, `diff` listed the deletion and not the
+addition, and `apply` deleted the file here. It is fixed on `main` for v0.4.0;
+[sandbox.md](sandbox.md#bringing-the-work-out) says what to do until then. In the same
+releases, terminal windows can open for a moment, or stay, when a session starts from a git
+project and with `sandbox commits`; they are empty and safe to close. Both fixes were checked in
+a real sandbox session (2026-12-23).
 
 Bind mounts from Windows paths work but are not yet fast for write-heavy trees: use a
 named volume for `node_modules`.

@@ -34,13 +34,15 @@ and lets the stock `docker` CLI and Docker Compose talk to it. No WSL, no Docker
 > **[v0.4.0-rc.3](https://github.com/Higangssh/hyperbutler/releases/tag/v0.4.0-rc.3)**, a
 > pre-release, has the security fixes of Docker Engine 29.10.2 and adds [managed policy for
 > IT departments](docs/policy.md) (a registry allow-list enforced inside the VM, among
-> others) and a Japanese window. v0.4.0 follows once it has passed its own 24-hour soak.
+> others) and a Japanese window. It passed its
+> 24-hour soak (259,143 docker commands, none failed); v0.4.0 follows with two fixes in the
+> agent sandbox.
 
 ## Highlights
 
 - **No WSL.** The VM runs on Hyper-V's Host Compute Service. WSL can stay off, and its updates
   never touch hyperbutler.
-- **Light.** 319 MiB of memory at idle with the broker service, a 145 MB download, 271 MB
+- **Light.** 319 MiB of memory at idle with the broker service, a 145 MB download, 273 MB
   installed (most of it the bundled docker CLI and its plugins).
 - **Disk space comes back by itself.** Delete images and the data disk shrinks. No
   compaction, no admin step.
