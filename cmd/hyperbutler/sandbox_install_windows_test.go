@@ -10,13 +10,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Higangssh/hyperbutler/internal/broker"
 	"github.com/Higangssh/hyperbutler/internal/broker/proto"
+	"github.com/Higangssh/hyperbutler/internal/engine"
+	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/sandboxmsi"
 )
 
@@ -473,5 +478,43 @@ func TestSandboxWXS(t *testing.T) {
 	const want = `REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE AND HBSANDBOXPRODUCT AND NOT IGNORESANDBOX`
 	if c := actions["HbRefuseUninstallSandbox"]; c == nil || c.condition != want {
 		t.Errorf("HbRefuseUninstallSandbox: %+v, want %s", c, want)
+	}
+}
+
+// TestSandboxDownloadUsesThePolicysProxy: where IT sets the proxy, github.com may be out of reach
+// any other way.
+func TestSandboxDownloadUsesThePolicysProxy(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := make(chan string, 8)
+	proxy := &http.Server{ReadHeaderTimeout: time.Minute, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.Method + " " + r.Host
+		w.WriteHeader(http.StatusForbidden)
+	})}
+	go func() { _ = proxy.Serve(l) }()
+	t.Cleanup(func() { _ = proxy.Close() })
+	old := machinePolicy
+	t.Cleanup(func() { machinePolicy = old })
+	machinePolicy = func() *policy.Policy {
+		return &policy.Policy{Mandatory: policy.Values{ProxyHTTPS: policy.Str{Set: true, V: "http://" + l.Addr().String()}}}
+	}
+	s, err := newSandboxSetup(&install{settings: &engine.Settings{HTTPSProxy: "http://127.0.0.1:1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if err := s.fetch("https://download.invalid/x.msi", io.Discard)(ctx, filepath.Join(t.TempDir(), "x"), 10); err == nil {
+		t.Fatal("downloaded")
+	}
+	select {
+	case got := <-asked:
+		if got != "CONNECT download.invalid:443" {
+			t.Fatal(got)
+		}
+	default:
+		t.Fatal("the proxy was not asked")
 	}
 }

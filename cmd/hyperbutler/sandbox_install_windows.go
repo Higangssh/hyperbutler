@@ -140,7 +140,7 @@ func newSandboxSetup(in *install) (*sandboxSetup, error) {
 		console:  isConsole,
 		run:      func(ctx context.Context, i *sandboxmsi.Installer) (sandboxmsi.Result, error) { return i.Run(ctx) },
 		fetch: func(url string, stderr io.Writer) func(context.Context, string, int64) error {
-			client := sandboxmsi.NewClient(updateProxy(in.settings), nil)
+			client := sandboxmsi.NewClient(updateProxy(in.settings.WithPolicy(machinePolicy())), nil)
 			return sandboxmsi.Download(client, url, updatecheck.UserAgent(versionInfo().Version), 0, downloadProgress(stderr))
 		},
 	}
