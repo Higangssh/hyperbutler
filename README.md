@@ -156,8 +156,8 @@ hyperbutler sandbox apply work --all               # only then do they reach C:\
 - **Browsers work.** Chromium runs headless in a session, so an agent can drive it with
   Playwright ([how](docs/sandbox.md#browsers)).
 - **It keeps going.** Ctrl+] leaves the terminal and the agent goes on; `sandbox attach` comes
-  back. `sandbox run --detach` hands over a task and returns, and you review the result later
-  ([how](docs/sandbox.md#handing-over-a-task)).
+  back. Coming after v0.4.0: `sandbox run --detach` hands over a task and returns, and you
+  review the result later ([how](docs/sandbox.md#handing-over-a-task)).
 
 The session image is a separate download of about 270 MB, on first use.
 [docs/sandbox.md](docs/sandbox.md)
