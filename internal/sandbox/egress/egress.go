@@ -423,12 +423,24 @@ func (p *Policy) InspectReply(_ netip.AddrPort, reply []byte) netstack.ReplyResu
 }
 
 // InspectRetry implements netstack.Egress: the second hello passes the same checks as the
-// first, for the same pins.
-func (p *Policy) InspectRetry(dst netip.AddrPort, next []byte) netstack.InspectResult {
+// first, for the same pins, and names the same server (RFC 8446, 4.1.2). A server that took
+// another name would serve one that no list has.
+func (p *Policy) InspectRetry(dst netip.AddrPort, first, next []byte) netstack.InspectResult {
 	if dst.Port() != httpsPort {
 		return p.decide(dst, parsed{state: parseBad, kind: KindPort}, "", false)
 	}
-	return p.decide(dst, parseRetryHello(next), KindServerName, false)
+	res := parseRetryHello(next)
+	if res.state == parseDone {
+		was, ok := canonName(parseClientHello(first).name)
+		if name, ok2 := canonName(res.name); !ok || !ok2 || was != name {
+			now := p.now()
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			p.block(res.name, KindServerName, now)
+			return netstack.InspectDeny
+		}
+	}
+	return p.decide(dst, res, KindServerName, false)
 }
 
 // decide turns a parser's result into a verdict: the name must be pinned for the address,

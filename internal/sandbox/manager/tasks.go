@@ -153,9 +153,11 @@ type taskRun struct {
 	mu  sync.Mutex
 	rec task.Record // session, number, command and names do not change
 	out *task.Output
-	// facts is nil for a task of an earlier manager until somebody asks. tally counts for it, and
-	// is nil in the open mode and after the end.
+	// facts is nil while it is only on disk (see forget). edits counts what is in it and may not
+	// be on disk; what follows from the task running is not counted. tally counts for it, and is
+	// nil in the open mode and after the end.
 	facts *task.Facts
+	edits int
 	tally *egress.Tally
 	// why is what ends the task's VM, if something does. The task ends of the first once the VM
 	// is gone. again, if set, is closed when nothing ends it any more.

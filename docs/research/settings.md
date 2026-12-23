@@ -522,7 +522,7 @@ and its `Set-Content -Encoding utf8` puts a byte order mark first. To save a doc
     it was looked up; else it was connected to), `count`, `first` and `last`; whether a server
     answered is not known. `blocked` has `name`, `kind` (as in `sandbox blocked`), `count`, `first`
     and `last`. `allowedUnlisted` and `blockedUnlisted` count events that had no room.
-  - `claimed` is what the session says: `exitCode`; `detail`, why it did not take the command;
+  - `claimed` is what the session says: `exitCode`, unless it was lost; `detail`, why it did not take the command;
     `changed` (`path`, `kind`), the files that differed from the session's first copy when the
     task ended; and `changedUnlisted`.
 - `sandbox run --detach` (added 2026-12-22): `schema`, `session` (`name`, `dir`, `running`,

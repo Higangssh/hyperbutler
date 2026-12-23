@@ -30,9 +30,9 @@ type retryCounter struct {
 	retries atomic.Int64
 }
 
-func (r *retryCounter) InspectRetry(dst netip.AddrPort, next []byte) netstack.InspectResult {
+func (r *retryCounter) InspectRetry(dst netip.AddrPort, first, next []byte) netstack.InspectResult {
 	r.retries.Add(1)
-	return r.Policy.InspectRetry(dst, next)
+	return r.Policy.InspectRetry(dst, first, next)
 }
 
 // scriptServer runs handle on each connection on loopback, and keeps what handle read

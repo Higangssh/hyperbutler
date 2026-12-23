@@ -536,7 +536,7 @@ Decided while building it (2026-12-23). The fields are in
   asked for before cannot fill them. They hold 256 names looked up, 256 connected to (a name with
   a port) and 256 refused, each with a count, and what did not fit is counted. The two halves are
   apart so that lookups under a wildcard cannot hide a connection. A retried TLS hello is the
-  same connection.
+  same connection, and is refused if it names another server than the first.
 - A connection to a port that was allowed by name (`host:22`) has no name in it. If the address
   belongs to several allowed names with that port, each is counted.
 - **An allowed name says that the policy let it through,** not that a server answered.
@@ -545,11 +545,12 @@ Decided while building it (2026-12-23). The fields are in
   is done all the same. `apply` lists only what it wrote.
 - **The list of changed files** is compared with the copy that the session started with, so it has
   an earlier task's changes too. The next task waits up to 10 s for it, and it is absent if the
-  next one started before it came. At most 10,000 files or 2 MiB of it are kept.
+  next one started before it came. It and a `diff` take turns, because the session serves one
+  reader at a time. At most 10,000 files or 2 MiB of it are kept.
 - **The facts are a file of their own,** because the record goes out with every list of tasks. They
   are parsed strictly and fuzzed. A file that cannot be read is an error, and is never written over.
   A task from before phase 3 has none: its record says that the network is not known.
-- `complete` is false while the task runs, until the list has come (at most two minutes), and for
+- `complete` is false while the task runs, until the list has come (the session has a minute to answer, or two while a `diff` reads), and for
   good after a killed manager. The tables are then at most about a minute old.
 - The manager's protocol is now 3, and `record` alone needs it.
 

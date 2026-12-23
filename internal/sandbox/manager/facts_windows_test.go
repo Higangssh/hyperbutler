@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
@@ -169,7 +170,7 @@ func TestRecordWithoutAnAnswer(t *testing.T) {
 		if f := k.must(Request{Op: OpTaskRecord, Name: n, WaitMS: 1000}).Facts; f.Complete {
 			t.Errorf("complete without the list: %+v", f)
 		}
-		time.Sleep(listWait)
+		time.Sleep(time.Minute) // what wire.Client gives a guest
 		if f := k.facts(n, 0); !f.Complete || f.Changed != nil {
 			t.Errorf("after a guest that did not answer: %+v", f)
 		}
@@ -186,6 +187,70 @@ func TestRecordInTheOpenMode(t *testing.T) {
 		if f := r.facts(n, 0); f.Network != nil || f.Mode != "open" || !f.DetailClaimed {
 			t.Errorf("%+v", f)
 		}
+	})
+}
+
+// TestADiffAndTheListTakeTurns: `diff` right after `task wait`, in a workspace that takes long to
+// read. Neither fails because the guest read for the other one first.
+func TestADiffAndTheListTakeTurns(t *testing.T) {
+	const slow = 40 * time.Second
+	taskTest(t, func(t *testing.T, r *rig) {
+		n := r.run("work")
+		r.vm(n).set(func(v *fakeVM) { v.slow = slow })
+		r.start(n, func(p *fakeProcess) int32 {
+			p.sleep(time.Hour)
+			r.guest(n, "a.txt", "new\n")
+			return 0
+		})
+		r.wait(n)
+		began := time.Now()
+		if rep, err := r.do(Request{Op: OpDiff, Name: n}); err != nil || time.Since(began) > 2*slow {
+			t.Fatalf("after %s: %v %+v", time.Since(began), err, rep)
+		}
+		if f := r.facts(n, 0); !f.Complete || f.Changed == nil || len(f.Changed.Files) != 1 {
+			t.Fatalf("%+v", f)
+		}
+		// The other way round: the task ends while a diff reads.
+		r.start(n, func(p *fakeProcess) int32 { p.sleep(time.Minute); return 0 })
+		time.Sleep(50 * time.Second)
+		if _, err := r.do(Request{Op: OpDiff, Name: n}); err != nil {
+			t.Fatal(err)
+		}
+		r.wait(n)
+		time.Sleep(slow)
+		if f := r.facts(n, 0); !f.Complete || f.Changed == nil {
+			t.Fatalf("%+v", f)
+		}
+	})
+}
+
+// TestFactsAreNotKeptInMemory: they are on disk once a task is over, also after an apply.
+func TestFactsAreNotKeptInMemory(t *testing.T) {
+	taskTest(t, func(t *testing.T, r *rig) {
+		n := r.runMode("work", "dev")
+		r.start(n, func(*fakeProcess) int32 { return 0 })
+		r.wait(n)
+		run := r.sess(n).tasks.get(0)
+		look := func(allows int) {
+			t.Helper()
+			synctest.Wait()
+			for range 2 {
+				run.mu.Lock()
+				kept := run.facts != nil
+				run.mu.Unlock()
+				if kept {
+					t.Error("in memory")
+				}
+				if f := r.facts(n, 0); len(f.Allows) != allows || !f.Complete {
+					t.Errorf("%+v", f)
+				}
+			}
+		}
+		look(0)
+		r.must(Request{Op: OpAllow, Name: n, Allow: []string{"a.example"}})
+		look(1)
+		r.must(Request{Op: OpAllow, Name: n, Allow: []string{"b.example"}})
+		look(2)
 	})
 }
 
@@ -245,7 +310,22 @@ func TestRecordThatCannotBeRead(t *testing.T) {
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
-		if f := k.facts(n, 0); f.Complete || f.Network != nil || f.Allow != nil || !f.Others || f.Mode != "dev" {
+		if f := k.facts(n, 0); f.Complete || f.Network != nil || f.Allow != nil || !f.Others || f.Mode != "dev" || f.DetailClaimed {
+			t.Errorf("%+v", f)
+		}
+		// Why an old task was not started may be the session's word.
+		k.vm(n).set(func(v *fakeVM) { v.down = true })
+		is(t, k.must(Request{Op: OpTaskStart, Name: n, Argv: []string{"agent"}}).Task, task.NotStarted, "")
+		k.vm(n).set(func(v *fakeVM) { v.down = false })
+		if f := k.facts(n, 2); f.DetailClaimed {
+			t.Errorf("%+v", f)
+		}
+		synctest.Wait() // it has saved
+		l := k.killed(func(dir string) { path = filepath.Join(dir, n+".task-2.facts") })
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if f := l.facts(n, 2); !f.DetailClaimed {
 			t.Errorf("%+v", f)
 		}
 	})

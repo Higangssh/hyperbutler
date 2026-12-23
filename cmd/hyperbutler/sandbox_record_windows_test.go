@@ -38,7 +38,7 @@ func TestRecordNamesTheSource(t *testing.T) {
 	_, pipe := sandboxHome(t)
 	reply := manager.Reply{Task: exited("fix", 1, 77), Facts: someFacts()}
 	serveSandbox(t, pipe, func(manager.Request) *manager.Reply { return &reply })
-	seen := []string{"start.example", "let.example", "port 443", "7 times", "and 11 more", "no.example", "and 12 more", "later.example",
+	seen := []string{"start.example", "let.example", "port 443", "7x", "and 11 more", "no.example", "and 12 more", "later.example",
 		"3f9a", "applied.txt", "5ee5", "and 13 more", "sandbox/fix", "c0c0", "and 14 more", "codex exec fix it", "14m2s", "may have caused"}
 	claimed := []string{"77", "claimed.txt", "and 15 more"}
 	check := func(what, top, bottom string, seen, claimed []string) {
@@ -95,6 +95,16 @@ func TestRecordNamesTheSource(t *testing.T) {
 		check("text", top, bottom, a, b)
 		top, bottom, _ = doc()
 		check("json", top, bottom, a, b)
+	}
+
+	// An end that was lost is not something that the session said.
+	reply.Task = exited("fix", 1, -1)
+	reply.Facts.DetailClaimed = false
+	if top, bottom := text(); strings.Contains(top, "the session said") || !strings.Contains(bottom, "exit code  none") {
+		t.Errorf("%s%s", top, bottom)
+	}
+	if _, bottom, _ := doc(); strings.Contains(bottom, "exitCode") {
+		t.Error(bottom)
 	}
 
 	// What nobody knows is absent, and what is known to be nothing is empty.

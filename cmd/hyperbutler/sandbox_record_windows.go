@@ -50,6 +50,9 @@ func sandboxRecord(in *install, args []string, stdout, stderr io.Writer) (int, e
 	return 0, nil
 }
 
+// noCode says that the task ended and the session did not say how: -1 is this computer's mark.
+func noCode(t *task.Record) bool { return t.ExitCode != nil && *t.ExitCode == -1 }
+
 func recordJSON(t *task.Record, f *task.Facts) schema.SandboxRecord {
 	d := schema.SandboxRecord{
 		Schema: SchemaVersion, Session: t.Session, Task: t.Task, Complete: f.Complete,
@@ -65,6 +68,9 @@ func recordJSON(t *task.Record, f *task.Facts) schema.SandboxRecord {
 			EventsUnlisted: f.EventsLeftOut,
 		},
 		Claimed: schema.RecordClaimed{ExitCode: t.ExitCode},
+	}
+	if noCode(t) {
+		d.Claimed.ExitCode = nil
 	}
 	if f.DetailClaimed {
 		d.Claimed.Detail = t.Detail
@@ -132,6 +138,9 @@ func printRecord(out io.Writer, t *task.Record, f *task.Facts) error {
 	switch t.State {
 	case task.Exited:
 		state = "the session said that the command ended"
+		if noCode(t) {
+			state = "nothing of the command runs any more; the session lost its end"
+		}
 	case task.Interrupted:
 		state = fmt.Sprintf("interrupted (%s)", t.Reason)
 	}
@@ -167,12 +176,12 @@ func printRecord(out io.Writer, t *task.Record, f *task.Facts) error {
 			if e.Port != 0 {
 				what = "port " + strconv.Itoa(int(e.Port))
 			}
-			w.row("    "+e.Name, what, fmt.Sprintf("%d times", e.Count))
+			w.row("    "+e.Name, what, fmt.Sprintf("%dx", e.Count))
 		}
 		more(n.AllowedLeftOut, "events")
 		w.row(fmt.Sprintf("  refused: %d", len(n.Blocked)))
 		for _, e := range n.Blocked {
-			w.row("    "+e.Name, e.Kind, fmt.Sprintf("%d times", e.Count))
+			w.row("    "+e.Name, e.Kind, fmt.Sprintf("%dx", e.Count))
 		}
 		more(n.BlockedLeftOut, "events")
 	case f.Mode == "open":
@@ -197,7 +206,7 @@ func printRecord(out io.Writer, t *task.Record, f *task.Facts) error {
 	w.row("")
 	w.row("CLAIMED BY THE SESSION")
 	switch {
-	case t.ExitCode != nil && *t.ExitCode != -1:
+	case t.ExitCode != nil && !noCode(t):
 		w.row("  exit code", strconv.Itoa(int(*t.ExitCode)))
 	default:
 		w.row("  exit code", "none")

@@ -20,6 +20,7 @@
 package netstack
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -441,14 +442,14 @@ func (n *Stack) relayInspected(r *tcp.ForwarderRequest, dst netip.AddrPort, tgt 
 		ep.SocketOptions().SetLinger(tcpip.LingerOption{Enabled: true})
 		_ = in.Close()
 	}
-	out, watch := n.admitInspected(in, dst, tgt)
+	out, hello := n.admitInspected(in, dst, tgt)
 	if out == nil {
 		refuse()
 		return
 	}
 	stopOut := context.AfterFunc(n.ctx, func() { _ = out.Close() })
 	defer stopOut()
-	if watch && !n.watchHelloRetry(in, out, dst) {
+	if hello != nil && !n.watchHelloRetry(in, out, dst, hello) {
 		_ = out.Close()
 		refuse()
 		return
@@ -462,9 +463,9 @@ func (n *Stack) relayInspected(r *tcp.ForwarderRequest, dst netip.AddrPort, tgt 
 }
 
 // admitInspected reads and shows the guest's first bytes to Egress.Inspect, and on allow
-// dials tgt and writes them there. It also reports whether Inspect asked for the server's
+// dials tgt and writes them there. It returns a copy of them if Inspect asked for the server's
 // reply to be watched. A nil connection means it is over; that is counted here.
-func (n *Stack) admitInspected(in *gonet.TCPConn, dst netip.AddrPort, tgt Target) (net.Conn, bool) {
+func (n *Stack) admitInspected(in *gonet.TCPConn, dst netip.AddrPort, tgt Target) (_ net.Conn, hello []byte) {
 	bp := copyBufs.Get().(*[]byte)
 	defer copyBufs.Put(bp)
 	first, result := n.readInspected(in, dst, (*bp)[:MaxInspectBytes], n.cfg.Egress.Inspect)
@@ -472,28 +473,31 @@ func (n *Stack) admitInspected(in *gonet.TCPConn, dst netip.AddrPort, tgt Target
 		n.flows.flow("tcp", dst, routeDenied)
 		n.st.tcpDenied.Add(1)
 		n.log.Debug("guest tcp denied by inspection", "dst", dst)
-		return nil, false
+		return nil, nil
 	}
 	n.flows.flow("tcp", dst, routeName(tgt, nil))
 	out, err := n.dialTarget(tgt)
 	if err != nil {
 		n.st.tcpRefused.Add(1)
 		n.log.Debug("guest tcp dial failed", "dst", tgt.Addr, "err", err)
-		return nil, false
+		return nil, nil
 	}
 	if tgt.Kind == TargetOut && selfConnected(out) {
 		_ = out.Close()
 		n.st.tcpDenied.Add(1)
 		n.log.Debug("guest tcp denied after dial: host address", "dst", tgt.Addr)
-		return nil, false
+		return nil, nil
 	}
 	if err := n.writeInspected(out, first); err != nil {
 		_ = out.Close()
 		n.st.tcpRefused.Add(1)
 		n.log.Debug("guest tcp first bytes failed", "dst", tgt.Addr, "err", err)
-		return nil, false
+		return nil, nil
 	}
-	return out, result == InspectAllowTLS
+	if result == InspectAllowTLS {
+		hello = bytes.Clone(first)
+	}
+	return out, hello
 }
 
 // writeInspected writes bytes that were held for inspection: at most MaxInspectBytes, but
@@ -537,7 +541,7 @@ func (n *Stack) readInspected(in *gonet.TCPConn, dst netip.AddrPort, buf []byte,
 // is passed on. It reports false when the connection must end; that is counted here. A
 // second request from the server is not watched: TLS 1.3 forbids one, and a client must
 // abort on it.
-func (n *Stack) watchHelloRetry(in *gonet.TCPConn, out net.Conn, dst netip.AddrPort) bool {
+func (n *Stack) watchHelloRetry(in *gonet.TCPConn, out net.Conn, dst netip.AddrPort, hello []byte) bool {
 	bp := copyBufs.Get().(*[]byte)
 	defer copyBufs.Put(bp)
 	buf := (*bp)[:MaxInspectBytes]
@@ -569,7 +573,9 @@ func (n *Stack) watchHelloRetry(in *gonet.TCPConn, out net.Conn, dst netip.AddrP
 	if result == ReplyPass {
 		return true
 	}
-	next, decision := n.readInspected(in, dst, buf, n.cfg.Egress.InspectRetry)
+	next, decision := n.readInspected(in, dst, buf, func(dst netip.AddrPort, next []byte) InspectResult {
+		return n.cfg.Egress.InspectRetry(dst, hello, next)
+	})
 	if decision != InspectAllow && decision != InspectAllowTLS {
 		n.flows.flow("tcp", dst, routeDenied)
 		n.st.tcpDenied.Add(1)

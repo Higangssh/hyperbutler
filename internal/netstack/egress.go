@@ -34,9 +34,10 @@ type Egress interface {
 	// InspectAllowTLS, everything so far, on the same terms as Inspect. The guest gets
 	// nothing of it, and the server nothing more from the guest, until it has decided.
 	InspectReply(dst netip.AddrPort, reply []byte) ReplyResult
-	// InspectRetry looks at what the guest sent after a ReplyRetry, as Inspect does. On
-	// allow, the bytes go to the server and the connection is relayed as usual.
-	InspectRetry(dst netip.AddrPort, next []byte) InspectResult
+	// InspectRetry looks at what the guest sent after a ReplyRetry, as Inspect does. first is
+	// what Inspect allowed. On allow, the bytes go to the server and the connection is relayed
+	// as usual.
+	InspectRetry(dst netip.AddrPort, first, next []byte) InspectResult
 	// UDP says whether a guest UDP flow to dst may be forwarded (DNS to the stack's own
 	// server is not a flow and never asks).
 	UDP(dst netip.AddrPort) bool

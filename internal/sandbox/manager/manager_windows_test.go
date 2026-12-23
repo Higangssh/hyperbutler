@@ -44,7 +44,10 @@ type fakeVM struct {
 	bundle []byte
 	// stall makes the review port accept and then say nothing.
 	stall bool
-	wg    sync.WaitGroup
+	// slow is how long it takes to list the workspace.
+	slow   time.Duration
+	reader chan struct{}
+	wg     sync.WaitGroup
 
 	terminals fakeTerminals
 	processes sync.Map // the *fakeTerminal of every task's program
@@ -114,9 +117,29 @@ func (v *fakeVM) serve(port uint32, c net.Conn) {
 		v.mu.Unlock()
 		_, _ = c.Write([]byte{1})
 	case wire.Port:
+		// sbxd serves one reader at a time, and the others wait.
 		v.mu.Lock()
-		b, stall := v.base, v.stall
+		if v.reader == nil {
+			v.reader = make(chan struct{}, 1)
+		}
+		reader := v.reader
 		v.mu.Unlock()
+		select {
+		case reader <- struct{}{}:
+		case <-v.gone:
+			return
+		}
+		defer func() { <-reader }()
+		v.mu.Lock()
+		b, stall, slow := v.base, v.stall, v.slow
+		v.mu.Unlock()
+		if slow > 0 {
+			select {
+			case <-time.After(slow):
+			case <-v.gone:
+				return
+			}
+		}
 		if stall {
 			_, _ = io.Copy(io.Discard, c)
 			return

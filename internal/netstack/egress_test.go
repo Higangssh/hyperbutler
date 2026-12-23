@@ -82,7 +82,7 @@ func (f *fakeEgress) InspectReply(dst netip.AddrPort, reply []byte) ReplyResult 
 	return ReplyDeny
 }
 
-func (f *fakeEgress) InspectRetry(dst netip.AddrPort, next []byte) InspectResult {
+func (f *fakeEgress) InspectRetry(dst netip.AddrPort, first, next []byte) InspectResult {
 	if f.retry != nil {
 		return f.retry(dst, next)
 	}

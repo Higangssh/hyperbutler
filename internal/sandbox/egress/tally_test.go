@@ -42,7 +42,7 @@ func TestTally(t *testing.T) {
 	if p.Inspect(web, first[:9]) != netstack.InspectMore || p.Inspect(web, first) != netstack.InspectAllowTLS {
 		t.Fatal("not allowed")
 	}
-	p.InspectRetry(web, first) // the same connection
+	p.InspectRetry(web, first, first) // the same connection
 	p.Inspect(ap(addrNPM, 80), []byte("GET / HTTP/1.1\r\nHost: a.example\r\n\r\n"))
 	p.Inspect(web, hello(sniExt("evil.example")))
 	// Two names on one address: both are possible.
@@ -79,6 +79,31 @@ func TestTally(t *testing.T) {
 	p.AllowQuery("a.example", dns.TypeA)
 	if len(next.Traffic().Allowed) != 1 {
 		t.Error("the next count has nothing")
+	}
+}
+
+// TestRetryNamesTheSameServer: a second hello for another name that is allowed too would reach a
+// server that no table has.
+func TestRetryNamesTheSameServer(t *testing.T) {
+	c := newClock()
+	p := newPolicy(t, Dev, c, "a.example", "b.example")
+	web := ap(addrNPM, 443)
+	p.Answer("a.example", []netip.Addr{addrNPM})
+	p.Answer("b.example", []netip.Addr{addrNPM})
+	y := p.Tally()
+	first := hello(sniExt("a.example"))
+	if p.Inspect(web, first) != netstack.InspectAllowTLS {
+		t.Fatal("not allowed")
+	}
+	if got := p.InspectRetry(web, first, hello(sniExt("A.example"))); got != netstack.InspectAllow {
+		t.Errorf("the same name: %v", got)
+	}
+	if got := p.InspectRetry(web, first, hello(sniExt("b.example"))); got != netstack.InspectDeny {
+		t.Errorf("another name: %v", got)
+	}
+	tr := y.Traffic()
+	if len(tr.Blocked) != 1 || tr.Blocked[0].Kind != KindServerName || tr.Blocked[0].Name != "b.example" || len(tr.Allowed) != 1 {
+		t.Errorf("%+v", tr)
 	}
 }
 

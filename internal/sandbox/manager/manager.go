@@ -87,6 +87,21 @@ type runningVM struct {
 	over  context.Context
 	letGo context.CancelFunc
 	mu    sync.Mutex
+	// reading has a value while somebody reads the session's changes. The guest serves one
+	// reader at a time, and the next one's minute for an answer would pass while it waits there.
+	reading chan struct{}
+}
+
+// read takes the changes port, until done.
+func (vm *runningVM) read(ctx context.Context) (done func(), _ error) {
+	select {
+	case vm.reading <- struct{}{}:
+		return func() { <-vm.reading }, nil
+	case <-vm.over.Done():
+		return nil, errors.New("the session's VM ended")
+	case <-ctx.Done():
+		return nil, fmt.Errorf("another reader of the session's changes has not finished: %w", ctx.Err())
+	}
 }
 
 // ended reports whether the VM is gone. over can end a moment later.
@@ -672,7 +687,7 @@ func (m *Manager) boot(ctx context.Context, s *sess, hook netstack.Egress) error
 	if err != nil {
 		return err
 	}
-	vm := &runningVM{VM: booted}
+	vm := &runningVM{VM: booted, reading: make(chan struct{}, 1)}
 	vm.over, vm.letGo = context.WithCancel(context.Background())
 	s.vm = vm
 	s.live.Store(vm)
@@ -1047,7 +1062,12 @@ func (m *Manager) changesLocked(ctx context.Context, s *sess) ([]session.Item, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, reviewWait)
 	defer cancel()
+	done, err := s.vm.read(ctx)
+	if err != nil {
+		return nil, err
+	}
 	items, err := m.sessionOf(s).Review(ctx, s.sent)
+	done()
 	if err != nil {
 		return nil, err
 	}
@@ -1485,7 +1505,7 @@ func (m *Manager) commits(ctx context.Context, s *sess, branch string) (Reply, e
 	s.rec.Fetched = b.commit
 	fetched := task.FetchEvent{At: stamp(), Branch: review.Escape(branch), Commit: b.commit}
 	if err := errors.Join(m.store.save(s.rec), s.note(func(f *task.Facts) { f.AddFetch(fetched) })); err != nil {
-		return Reply{}, fmt.Errorf("the commits are in %s, but this could not be saved: %w", branch, err)
+		return Reply{}, fmt.Errorf("the commits are in %s (%s), but this could not be saved: %w", branch, b.commit, err)
 	}
 	r := Reply{About: about(s), Branch: branch, Commit: b.commit}
 	// One more than is listed says whether there are more.

@@ -16,8 +16,8 @@ import (
 
 // The record of what a task did (ADR 0014, phase 3): task.Facts, next to the task.Record.
 
-// listWait bounds the one question for the list of changed files after a task's end. The guest
-// reads the whole workspace for it.
+// listWait bounds the one question for the list of changed files after a task's end, with the wait
+// for a `diff` that reads at the same time. The guest has a minute of it to answer (wire.Client).
 const listWait = 2 * time.Minute
 
 // wholeWait is how long the next task waits for that list.
@@ -99,6 +99,7 @@ func (t *taskRun) finishFacts() {
 	defer t.mu.Unlock()
 	t.facts.Changed = c
 	t.facts.Complete = true
+	t.edits++
 }
 
 func (t *taskRun) changed() *task.Changed {
@@ -110,7 +111,11 @@ func (t *taskRun) changed() *task.Changed {
 	stop := context.AfterFunc(t.vm.over, cancel)
 	defer stop()
 	c := &task.Changed{Files: []task.ChangedFile{}}
-	err := sessionIn(t.vm).EachChange(ctx, func(e wire.Msg) { c.Add(review.Escape(e.Path), kindNames[e.Kind]) })
+	done, err := t.vm.read(ctx)
+	if err == nil {
+		err = sessionIn(t.vm).EachChange(ctx, func(e wire.Msg) { c.Add(review.Escape(e.Path), kindNames[e.Kind]) })
+		done()
+	}
 	if err == nil && t.s.tasks.get(0) != t {
 		err = errors.New("the session's next task has started, and the list may have its changes")
 	}
@@ -133,8 +138,9 @@ func (s *sess) waitWhole(ctx context.Context) {
 	}
 }
 
-// saveFacts writes the facts, if they are in memory. saving is held over the write, so that an
-// older state never replaces a newer one; t.mu is not, since the time limit needs it.
+// saveFacts writes the facts, if they are in memory, and lets go of them once they are complete:
+// a session keeps ten tasks, and each can have megabytes. saving is held over the write, so that
+// an older state never replaces a newer one; t.mu is not, since the time limit needs it.
 func (t *taskRun) saveFacts() error {
 	t.saving.Lock()
 	defer t.saving.Unlock()
@@ -147,6 +153,7 @@ func (t *taskRun) saveFacts() error {
 		t.count()
 	}
 	b, err := t.facts.Encode()
+	edits := t.edits
 	t.mu.Unlock()
 	if err == nil {
 		err = t.m.tasks.SaveFacts(t.rec.Session, t.rec.Task, b)
@@ -154,10 +161,24 @@ func (t *taskRun) saveFacts() error {
 	if err != nil {
 		return fmt.Errorf("save what %s/%d did: %w", t.rec.Session, t.rec.Task, err)
 	}
+	t.mu.Lock()
+	if edits == t.edits {
+		t.edits = 0
+		t.forget()
+	}
+	t.mu.Unlock()
 	return nil
 }
 
-// loadFacts reads the facts of a task that an earlier manager ran. A task without any gets new
+// forget lets go of facts that will not change by themselves and are on disk. The caller holds
+// t.mu.
+func (t *taskRun) forget() {
+	if t.edits == 0 && isClosed(t.whole) {
+		t.facts = nil
+	}
+}
+
+// loadFacts reads the facts from disk if they are not in memory. A task without any gets new
 // ones, which say how little is known. The caller holds t.mu.
 func (t *taskRun) loadFacts() error {
 	if t.facts != nil {
@@ -165,7 +186,8 @@ func (t *taskRun) loadFacts() error {
 	}
 	f, err := t.m.tasks.LoadFacts(t.rec.Session, t.rec.Task)
 	if errors.Is(err, fs.ErrNotExist) {
-		f, err = &task.Facts{Session: t.rec.Session, Task: t.rec.Task, Mode: t.s.rec.Mode, Others: true}, nil
+		f, err = &task.Facts{Session: t.rec.Session, Task: t.rec.Task, Mode: t.s.rec.Mode, Others: true,
+			DetailClaimed: t.rec.State == task.NotStarted}, nil // the reason can be the session's
 	}
 	if err != nil {
 		return fmt.Errorf("read what %s/%d did: %w", t.rec.Session, t.rec.Task, err)
@@ -185,6 +207,7 @@ func (s *sess) note(add func(*task.Facts)) error {
 	err := t.loadFacts()
 	if err == nil {
 		add(t.facts)
+		t.edits++
 	}
 	t.mu.Unlock()
 	if err == nil {
@@ -215,5 +238,6 @@ func (t *taskRun) known(ctx context.Context, wait time.Duration) (Reply, error) 
 		t.count()
 	}
 	f := *t.facts // its lists only grow, and nothing in them changes
+	t.forget()
 	return Reply{Task: t.recordLocked(), Facts: &f}, nil
 }

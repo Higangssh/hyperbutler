@@ -5,6 +5,7 @@ package manager
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/Higangssh/hyperbutler/internal/sandbox/review"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
 )
 
 // TestReplySaysWhichSession: a document names the session, and stop says whether it is gone.
@@ -205,7 +207,14 @@ func TestCommitsList(t *testing.T) {
 	}
 	subjects := []string{"fix \u202e\x1b[2J\\ <b>", strings.Repeat("0", 40) + " a commit", "two\nlines"}
 	send(subjects...)
+	// A task that has ended, as an earlier manager left it.
+	done := &taskRun{m: r.m, s: s, rec: task.Record{Session: n, Task: 1, State: task.Exited}, ended: isOver(), whole: isOver()}
+	done.quit, done.hurry = context.WithCancel(context.Background())
+	s.tasks.add(done)
 	rep := r.must(Request{Op: OpCommits, Name: n})
+	if f := r.facts(n, 1).Fetches; len(f) != 1 || f[0].Branch != "sandbox/work" || f[0].Commit != rep.Commit || f[0].At.IsZero() {
+		t.Fatalf("%+v", f)
+	}
 	if rep.Branch != "sandbox/work" || rep.Commit != git(guest, "rev-parse", "HEAD") || rep.LogMore || len(rep.Log) != 3 || rep.About == nil {
 		t.Fatalf("%+v", rep)
 	}
@@ -236,6 +245,12 @@ func TestCommitsList(t *testing.T) {
 	if rep := r.must(Request{Op: OpCommits, Name: n, Branch: "again"}); rep.Branch != "again" || rep.Commit == "" || len(rep.Log) != 0 || rep.LogMore || rep.Commits != "\n" {
 		t.Fatalf("%+v", rep)
 	}
+}
+
+func isOver() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
 }
 
 // FuzzReadLog: the subjects are the session's. The text is what it was before the commits were
