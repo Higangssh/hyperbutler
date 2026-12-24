@@ -734,6 +734,14 @@ passed, Java and .NET skipped: not installed). The suites used the installed doc
 (ADR 0011). A sandbox image built on the same kernel ran a session with network, `diff` and
 `apply`. The CI rebuild and a soak on this image are still to come.
 
+**2026-12-24, before v0.5.0:** containerd moved to v3.24's 2.3.9-r0 (CVE-2026-156994,
+CVE-2026-156993 and CVE-2026-53490) and linux-virt to 6.18.71-r0; docker-engine stays on
+edge's 29.10.2-r0. CI rebuilt the engine, and a second CI run gave the same tar (SHA-256
+`e25153e4...`). On the reference machine (Windows 11 Home) the image from CI passed
+`bench/compat` (62/62), `bench/compose` and `bench/compat-tools` (7 passed, Java and .NET
+skipped: not installed), and the sandbox image from the same CI run ran a task with
+network, `diff`, `apply` and `commits`. A soak on this image is still to come.
+
 ### Measurements
 
 Same machine and method as "A2b implementation" (HCS, non-elevated, default `hyperbutler
