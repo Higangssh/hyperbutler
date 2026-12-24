@@ -103,16 +103,18 @@ func (s *Store) Read(name string) (Entry, string, error) {
 		return Entry{}, "", failed("read", err)
 	}
 	defer func() { _, _, _ = procFree.Call(uintptr(unsafe.Pointer(c))) }()
+	key := ""
+	if c.blob != nil {
+		blob := unsafe.Slice(c.blob, c.blobSize)
+		if len(blob) <= maxKey {
+			key = string(blob)
+		}
+		clear(blob)
+	}
 	e, err := s.entry(c)
 	if err != nil {
 		return Entry{}, "", err
 	}
-	if c.blob == nil || c.blobSize > maxKey {
-		return Entry{}, "", fmt.Errorf("the credential %s holds no key", name)
-	}
-	blob := unsafe.Slice(c.blob, c.blobSize)
-	key := string(blob)
-	clear(blob)
 	if CheckKey(key) != nil {
 		return Entry{}, "", fmt.Errorf("the credential %s holds no key", name)
 	}

@@ -581,11 +581,16 @@ func (x *exchange) failed(err error) *refusal {
 		return nil
 	}
 	word := reason(err)
-	if word == "" {
+	switch word {
+	case tookTooLong:
+		return x.no(http.StatusGatewayTimeout, "too-long", fmt.Sprintf("the request took longer than %d minutes", int(x.e.lim.total/time.Minute)))
+	case "":
 		return x.later(http.StatusGatewayTimeout, "no-answer", fmt.Sprintf("%s did not answer in %d minutes", host, int(x.e.lim.first/time.Minute)))
 	}
 	return x.later(http.StatusBadGateway, strings.ReplaceAll(word, " ", "-"), fmt.Sprintf("cannot reach %s from the host: %s", host, word))
 }
+
+const tookTooLong = "took too long"
 
 // reason is a word for why the provider was not reached, or "" if it was and did not answer.
 func reason(err error) string {
@@ -603,7 +608,7 @@ func reason(err error) string {
 	case errors.Is(err, context.Canceled):
 		return "" // by one of the timers
 	case errors.Is(err, context.DeadlineExceeded) && op == nil:
-		return ""
+		return tookTooLong // the limit of the whole request, and not the first timer
 	}
 	return "connection failed"
 }

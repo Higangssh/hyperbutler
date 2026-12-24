@@ -136,9 +136,9 @@ hyperbutler sandbox start [--credential NAME | --no-credential] [--credential-re
   and stay in the shell's history. In a console it asks without echo. Otherwise it reads one line
   from standard input. It makes no request to test the key. Ctrl+C at the prompt first restores
   the console's mode, or that window would not show typing any more.
-- **The key is checked before it is stored**: 20 to 512 printable ASCII characters without spaces
-  or `*`. Then no later error about a bad header can quote it, and the `*` that replace it in an
-  answer can never make a new one. The placeholder itself is refused.
+- **The key is checked before it is stored**: 20 to 512 letters, digits, `-`, `.`, `_` and
+  `~`. Then no later error about a bad header can quote it, JSON, HTML and URLs never write it in
+  another way, and the `*` that replace it in an answer can never make a new one. The placeholder itself is refused.
 - **`--workspace`** is for an Anthropic key that belongs to the whole organization. Such a key
   needs a workspace with each request (<https://platform.claude.com/docs/en/manage-claude/api-keys>).
   The endpoint adds the stored one. Without the flag it adds none.
@@ -476,6 +476,7 @@ Permanent ones also send `x-should-retry: false`, which Claude Code reads
 | provider not reached | 502 | `cannot reach HOST from the host: name not found`, or `connection failed`, `certificate not trusted`, `proxy refused` |
 | redirect or compressed answer | 502 | `HOST sent an answer that is not passed on: redirect` or `compressed` |
 | no answer | 504 | `HOST did not answer in 10 minutes` |
+| the time for one request is over, before an answer | 504 | `the request took longer than 60 minutes` |
 
 On the command line:
 

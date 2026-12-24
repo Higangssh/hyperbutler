@@ -553,9 +553,8 @@ func TestTimes(t *testing.T) {
 		t.Errorf("a part of an answer looks whole: %q", out)
 	}
 	r = newRig(t, block, func(_ *Config, l *limits) { l.total = 200 * time.Millisecond })
-	if _, code := r.message("{}"); code != 504 {
-		t.Error(code)
-	}
+	out, code = r.message("{}")
+	want(t, out, code, 504, "the request took longer than 0 minutes")
 }
 
 // A provider that reads a request on a used connection and hangs up gets no second one.
@@ -678,13 +677,18 @@ func TestGuestLeaves(t *testing.T) {
 
 // A provider that answers before it has the whole request.
 func TestEarlyAnswer(t *testing.T) {
-	r := newRig(t, func(w http.ResponseWriter, _ *http.Request) {
+	r := newRig(t, func(w http.ResponseWriter, q *http.Request) {
+		c := http.NewResponseController(w)
+		_ = c.EnableFullDuplex()
 		w.WriteHeader(400)
 		_, _ = io.WriteString(w, "no")
+		_ = c.Flush()
+		_, _ = io.Copy(io.Discard, q.Body)
 	}, nil)
-	out, _ := r.message(strings.Repeat("x", 8<<20))
-	if !strings.HasPrefix(out, "HTTP/1.1 400") && !strings.Contains(out, "connection failed") {
-		t.Errorf("%.200q", out)
+	for _, n := range []int{100 << 10, 8 << 20} {
+		if out, _ := r.message(strings.Repeat("x", n)); !strings.HasPrefix(out, "HTTP/1.1 400") || !strings.Contains(out, "no") {
+			t.Errorf("%d bytes: %.200q", n, out)
+		}
 	}
 	if _, code := r.message("{}"); code != 400 {
 		t.Error(code)

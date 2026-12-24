@@ -78,15 +78,15 @@ func CheckWorkspace(p Provider, id string) error {
 	return nil
 }
 
-// CheckKey refuses what cannot be a key. The endpoint replaces a key in an answer by '*', so a key
-// has none.
+// CheckKey refuses what cannot be a key. The characters are those that JSON, HTML and URLs never
+// write in another way, so that the endpoint finds the key in an answer. It puts '*' in its place.
 func CheckKey(key string) error {
 	if len(key) < minKey || len(key) > maxKey {
 		return fmt.Errorf("that is no API key: a key has %d to %d characters", minKey, maxKey)
 	}
-	for i := 0; i < len(key); i++ {
-		if key[i] <= ' ' || key[i] > '~' || key[i] == '*' {
-			return errors.New("that is no API key: it has a space, a * or a character that is not printable ASCII")
+	for _, c := range []byte(key) {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && !strings.ContainsRune("-._~", rune(c)) {
+			return errors.New("that is no API key: a key has only letters, digits and - . _ ~")
 		}
 	}
 	if key == Placeholder {

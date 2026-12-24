@@ -1,6 +1,9 @@
 package cred
 
 import (
+	"encoding/json"
+	"html"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -29,6 +32,21 @@ func TestCheckKey(t *testing.T) {
 		}
 		if err != nil && len(key) > 3 && strings.Contains(err.Error(), key) {
 			t.Errorf("the error quotes the key: %v", err)
+		}
+	}
+}
+
+// What an encoder writes in another way would not be found in an answer.
+func TestKeyIsTheSameEverywhere(t *testing.T) {
+	for c := byte('!'); c <= '~'; c++ {
+		key := goodKey + string(rune(c))
+		j, err := json.Marshal(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		same := string(j) == `"`+key+`"` && html.EscapeString(key) == key && url.QueryEscape(key) == key && c != '/' && c != '*'
+		if ok := CheckKey(key) == nil; ok != same {
+			t.Errorf("%q: taken %v, unchanged %v", c, ok, same)
 		}
 	}
 }
