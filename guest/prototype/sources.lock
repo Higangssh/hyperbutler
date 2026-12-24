@@ -45,7 +45,7 @@ containerd     4e3bf785942cefc699afd53613ec01553f537524862c4f8b627474c33c65952a 
 # PIE"); the image takes these four files from here. Bumping docker-engine or containerd
 # means running .github/workflows/nonpie-engine.yml, uploading the tar it makes to
 # guest-inputs and pinning the line it prints; fetch-verify.sh refuses a stale one.
-engine-nonpie  6e461ef73d16f7d687ca5cc44560247be8284f4f59a89a3702ce61e301c000e1 https://github.com/Higangssh/hyperbutler/releases/download/guest-inputs/engine-nonpie-docker-29.10.2-r0-containerd-2.3.8-r0-6e461ef73d16.tar
+engine-nonpie  e25153e431a52ebd49fc4abce19a8e757828c4522050c739466e674592e9693b https://github.com/Higangssh/hyperbutler/releases/download/guest-inputs/engine-nonpie-docker-29.10.2-r0-containerd-2.3.9-r0-e25153e431a5.tar
 runc           1070443afe085bb095c48e73233fe5b2e0728827cfd6825f7cfbd51494b85bae https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/runc-1.4.5-r0.apk
 libseccomp     b88b940963e93a47efbb5c2fde0f9f00892f9e00707e68143738784b9f027476 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libseccomp-2.6.2-r0.apk
 tini-static    5b1a0c8623715edc5f32c1cf69256d9de9752f25e3da7a268e14ec81b6db24e9 https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/tini-static-0.19.0-r3.apk
