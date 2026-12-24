@@ -84,7 +84,7 @@ The user-mode guest network (internal/netstack, ADR 0006) links these into hyper
 
 The MCP server (hyperbutler mcp, internal/mcpserver) links these into hyperbutler.exe:
 
-- github.com/modelcontextprotocol/go-sdk v1.9.0
+- github.com/modelcontextprotocol/go-sdk v1.9.1
   https://github.com/modelcontextprotocol/go-sdk
   Apache License 2.0 and MIT License (the project is moving from MIT to Apache-2.0),
   Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.

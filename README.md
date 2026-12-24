@@ -156,10 +156,13 @@ hyperbutler sandbox apply work --all               # only then do they reach C:\
 - **Browsers work.** Chromium runs headless in a session, so an agent can drive it with
   Playwright ([how](docs/sandbox.md#browsers)).
 - **It keeps going.** Ctrl+] leaves the terminal and the agent goes on; `sandbox attach` comes
-  back. Coming after v0.4.0: `sandbox run --detach` hands over a task and returns, and you
-  review the result later ([how](docs/sandbox.md#handing-over-a-task)). `--credential` lets Claude
-  Code work with an API key that the session never sees
-  ([how](docs/sandbox.md#an-api-key-that-stays-on-your-computer)).
+  back.
+- **Hand over a task** (new in v0.5.0). `sandbox run --detach` returns at once, and you review the
+  result later ([how](docs/sandbox.md#handing-over-a-task)). `--credential` lets Claude Code work
+  with an API key that the session never sees
+  ([how](docs/sandbox.md#an-api-key-that-stays-on-your-computer)). An MCP client can hand over work
+  too, from the folders you list, and only you apply it
+  ([how](docs/mcp.md#handing-work-to-an-agent-sandbox)).
 
 The session image is a separate download of about 270 MB, on first use.
 [docs/sandbox.md](docs/sandbox.md)

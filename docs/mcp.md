@@ -24,11 +24,11 @@ read the engine's state and, if you allow it, start and stop things (REQ-UX-012,
   and `--allow-registry=HOST[,HOST]` lets `pull` use those registries besides Docker Hub.
   Both need `--allow-write`.
 - With `--allow-write`, `--allow-sandbox=DIR[,DIR]` lets a client hand work over to an agent
-  sandbox (not in v0.4.0). It is off by default.
+  sandbox (new in v0.5.0). It is off by default.
 - Everything it returns goes through the same redaction as `hyperbutler diagnose`
   (`internal/redact`) and is bounded in size.
 
-It is built on the official Go SDK, `github.com/modelcontextprotocol/go-sdk` v1.9.0
+It is built on the official Go SDK, `github.com/modelcontextprotocol/go-sdk` v1.9.1
 (Apache-2.0, with MIT for older contributions), and speaks MCP 2026-07-28; older protocol
 versions a client asks for (back to 2024-11-05) are negotiated by the SDK.
 
@@ -110,7 +110,7 @@ free-space guard has the VM paused, they say that instead of waiting for the VM.
 
 ## Handing work to an agent sandbox
 
-> **Not in v0.4.0.** This is on `main` for the next release.
+> **New in v0.5.0.** v0.4.0 does not have this.
 
 With `--allow-sandbox`, the client can have a command run in an
 [agent sandbox](sandbox.md): a Linux VM of its own, with a copy of a project folder that you

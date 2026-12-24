@@ -77,8 +77,8 @@ A terminal whose program has ended shows what it printed last and its exit code,
 
 ## An API key that stays on your computer
 
-> **Not in v0.4.0.** This is on `main` for the next release. It is for Anthropic API keys, and was
-> tried with Claude Code. Use `--env` for other providers.
+> **New in v0.5.0.** v0.4.0 does not have this. It is for Anthropic API keys, and was tried with
+> Claude Code. Use `--env` for other providers.
 
 Store the key once. hyperbutler asks for it without showing it:
 
@@ -140,8 +140,7 @@ account.
 
 ## Handing over a task
 
-> **Not in v0.4.0.** This section, `--json`, and `apply --review` are on `main` for the next
-> release.
+> **New in v0.5.0.** v0.4.0 does not have this section, `--json` or `apply --review`.
 
 `run --detach` gives the session one command to work on and returns. The task goes on when you
 close the window, and you review its result later:
@@ -302,7 +301,7 @@ run `diff` first. A `diff` that was cancelled, or whose output could not be writ
 count, and neither does `--stat`. `--all` takes only what `diff` showed whole: name a binary
 file, or a change too long to show, with `--path`.
 
-After v0.4.0, a plain `apply` writes the last `diff` that was printed to a console, so a script
+Since v0.5.0, a plain `apply` writes the last `diff` that was printed to a console, so a script
 that runs `diff` while you read does not change what you apply. If two consoles run `diff` at
 once, the one that read the session first may be told to run it again. A `diff` that went to a
 pager or a file is applied by its ID, which every `diff` prints to standard error (`review

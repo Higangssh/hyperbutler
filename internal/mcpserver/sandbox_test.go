@@ -174,6 +174,22 @@ func TestSandboxWork(t *testing.T) {
 	}
 }
 
+// Some clients write a whole number as 3.0, which JSON Schema takes for an integer.
+func TestWholeNumberWithAPoint(t *testing.T) {
+	f := &fakeSandbox{task: schema.Task{Session: "s-1", Task: 1, State: "running", LimitSeconds: 3600}}
+	cs := sandboxSession(t, f)
+	for _, n := range []string{"90", "90.0", "9e1"} {
+		f.work = nil
+		args := map[string]any{"folder": `C:\p`, "command": []string{"x"}, "limitMinutes": json.RawMessage(n)}
+		if s, isErr := call(t, cs, "sandbox_run", args); isErr || len(f.work) != 1 || f.work[0].Limit != 90*time.Minute {
+			t.Errorf("%s: %s %+v", n, s, f.work)
+		}
+	}
+	if s, isErr := call(t, cs, "sandbox_run", map[string]any{"folder": `C:\p`, "command": []string{"x"}, "limitMinutes": json.RawMessage("90.5")}); !isErr {
+		t.Errorf("90.5: %s", s)
+	}
+}
+
 func TestSandboxReads(t *testing.T) {
 	code := int32(1)
 	f := &fakeSandbox{

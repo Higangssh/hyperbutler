@@ -40,7 +40,7 @@ sets nothing of their own. Only HKLM is read; per-user policy is ignored.
 | `RegistryAllowList` | list | no | Only these registries may be pulled from, pushed to, used for plugins or built `FROM`. See [The registry allow-list](#the-registry-allow-list). Entries are `host`, `host:port` or `*.domain`. Docker Hub is `docker.io` (`index.docker.io` and `registry-1.docker.io` mean the same). |
 | `RegistryMirrors` | list | no | dockerd's `registry-mirrors`, as `https://` URLs. |
 | `InsecureRegistries` | list | no | dockerd's `insecure-registries`, as `host:port` or a CIDR. |
-| `ProxyHttp`, `ProxyHttps` | string | yes | dockerd's proxies (`proxy.http`, `proxy.https`). Empty means no proxy. The update check and, after v0.4.0, `hyperbutler sandbox install` go through `ProxyHttps` too. |
+| `ProxyHttp`, `ProxyHttps` | string | yes | dockerd's proxies (`proxy.http`, `proxy.https`). Empty means no proxy. The update check and, since v0.5.0, `hyperbutler sandbox install` go through `ProxyHttps` too. |
 | `ProxyNoProxy` | string | yes | Proxy exceptions (`proxy.noProxy`), comma separated. |
 | `ImportWindowsCA` | DWORD 0/1 | yes | Trust the Windows root certificate store in dockerd (`ca.import`). |
 | `BlockImageLoad` | DWORD 0/1 | no | Refuse `docker load` and `docker import`. This also turns off copying images from Docker Desktop (`hyperbutler import`) and `docker buildx build --load` with a container builder, which use `docker load`. API clients that send a pull as an HTML form are refused, and so are API requests with more than 4 MiB of JSON. |
