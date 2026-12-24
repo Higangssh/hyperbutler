@@ -973,6 +973,9 @@ func (m *Manager) start(ctx context.Context, s *sess, req *Request, progress fun
 	names, limit, gone := s.rec.Credentials, s.rec.CredentialRequests, func(n string) string {
 		return fmt.Sprintf("the credential %s of this session is not stored any more; \"hyperbutler sandbox credential add %s\" stores it again, and \"hyperbutler sandbox start --no-credential %s\" starts without it", n, n, s.rec.Name)
 	}
+	if s.rec.CredentialsLost && len(req.Credentials) == 0 && !req.NoCredentials {
+		return Reply{}, fmt.Errorf("an older hyperbutler changed this session and lost which credential it uses; \"hyperbutler sandbox start --credential NAME %[1]s\" attaches one, and \"hyperbutler sandbox start --no-credential %[1]s\" starts without", s.rec.Name)
+	}
 	if req.NoCredentials {
 		names = nil
 	} else if len(req.Credentials) > 0 {
@@ -994,10 +997,10 @@ func (m *Manager) start(ctx context.Context, s *sess, req *Request, progress fun
 		return Reply{}, err
 	}
 	if changes {
-		was, wasLimit := s.rec.Credentials, s.rec.CredentialRequests
-		m.setCredentials(s, names, limit)
+		was, wasLimit, wasLost := s.rec.Credentials, s.rec.CredentialRequests, s.rec.CredentialsLost
+		m.setCredentials(s, names, limit, false)
 		if err := m.store.save(s.rec); err != nil {
-			m.setCredentials(s, was, wasLimit)
+			m.setCredentials(s, was, wasLimit, wasLost)
 			return Reply{}, err
 		}
 	}
@@ -1017,10 +1020,10 @@ func (m *Manager) start(ctx context.Context, s *sess, req *Request, progress fun
 }
 
 // setCredentials changes the session's record. The caller holds s.mu; a list reads under m.mu.
-func (m *Manager) setCredentials(s *sess, names []string, limit int64) {
+func (m *Manager) setCredentials(s *sess, names []string, limit int64, lost bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s.rec.Credentials, s.rec.CredentialRequests = names, limit
+	s.rec.Credentials, s.rec.CredentialRequests, s.rec.CredentialsLost = names, limit, lost
 }
 
 // stop ends s's VM, in an orderly way when it can. An unnamed session and one being

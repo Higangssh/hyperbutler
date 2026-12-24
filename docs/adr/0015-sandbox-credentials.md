@@ -446,6 +446,10 @@ The pipe protocol goes up by one, and a request with a credential needs it. A se
 credential also stores an egress mode that older managers do not know. They then refuse to start
 it. Otherwise they would ignore the credential and quietly allow the provider's host again.
 
+An older manager can still save such a session's record, for a `sandbox allow` while it is stopped, and
+then drops the names. v0.4.0 did that in a test. The mode stays, so the session starts only with
+`--credential` or `--no-credential` afterwards.
+
 ### Failure texts
 
 An error that hyperbutler makes has the provider's JSON form, so the tool shows its message. Each

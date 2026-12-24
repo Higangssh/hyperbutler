@@ -401,7 +401,7 @@ func TestCredentialRecordForOldManagers(t *testing.T) {
 		t.Errorf("%+v %v", rec, err)
 	}
 	for _, change := range [][2]string{
-		{`"dev+credential"`, `"dev"`}, {`"credentials":["work"],`, ``}, {`["work"]`, `["Work\u001b"]`}, {`"credentialRequests":1000`, `"credentialRequests":-1`},
+		{`"dev+credential"`, `"dev"`}, {`["work"]`, `["Work\u001b"]`}, {`"credentialRequests":1000`, `"credentialRequests":-1`},
 	} {
 		if !strings.Contains(string(b), change[0]) {
 			t.Fatalf("%s is not in %s", change[0], b)
@@ -410,6 +410,31 @@ func TestCredentialRecordForOldManagers(t *testing.T) {
 			t.Errorf("%s for %s is taken", change[1], change[0])
 		}
 	}
+	// v0.4 can save the record, for an allow of a stopped session, and drops what it does not know.
+	r.m.Close()
+	lost := strings.NewReplacer(`"credentials":["work"],`, ``, `"credentialRequests":1000,`, ``).Replace(string(b))
+	if lost == string(b) || strings.Contains(lost, "credentialR") {
+		t.Fatal(lost)
+	}
+	if err := os.WriteFile(filepath.Join(r.state, "s.json"), []byte(lost), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.reload()
+	boots := r.h.boots
+	for range 2 {
+		if _, err := r.do(Request{Op: OpStart, Name: "s"}); err == nil || !strings.Contains(err.Error(), "lost which credential") || r.h.boots != boots {
+			t.Fatal(err)
+		}
+		r.must(Request{Op: OpAllow, Name: "s", Allow: []string{"more.example"}}) // saves it
+		r.m.Close()
+		r.reload()
+	}
+	r.must(Request{Op: OpStart, Name: "s", Credentials: []string{"work"}})
+	if r.asks("s", provider) || r.sess("s").rec.CredentialRequests != DefaultCredentialRequests {
+		t.Error("it is not as before")
+	}
+	r.must(Request{Op: OpStop, Name: "s"})
+	r.must(Request{Op: OpStart, Name: "s"})
 	if u, err := CredentialUsers(r.state); err != nil || len(u) != 1 || !slices.Equal(u["work"], []string{"s"}) {
 		t.Errorf("%v %v", u, err)
 	}

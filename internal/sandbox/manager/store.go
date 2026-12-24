@@ -35,11 +35,14 @@ type Record struct {
 	// Mode then ends in heldMode.
 	Credentials []string `json:"credentials,omitempty"`
 	// CredentialRequests is how many model requests each start gives, 0 for no limit.
-	CredentialRequests int64     `json:"credentialRequests,omitempty"`
-	CPUs               int       `json:"cpus"`
-	MemoryMB           int       `json:"memoryMB"`
-	DiskMeta           uint64    `json:"diskMeta"`
-	Created            time.Time `json:"created"`
+	CredentialRequests int64 `json:"credentialRequests,omitempty"`
+	// CredentialsLost says that an older manager saved the record, without the names that it does
+	// not know. The mode still says that there were some.
+	CredentialsLost bool      `json:"-"`
+	CPUs            int       `json:"cpus"`
+	MemoryMB        int       `json:"memoryMB"`
+	DiskMeta        uint64    `json:"diskMeta"`
+	Created         time.Time `json:"created"`
 	// Git says the project's history went in, so commits can come out.
 	Git bool `json:"git,omitempty"`
 	// Fetched is the commit `sandbox commits` last brought back.
@@ -69,7 +72,7 @@ func ParseRecord(b []byte) (*Record, error) {
 		return nil, fmt.Errorf("project %q is not an absolute path", r.Dir)
 	}
 	mode, isHeld := strings.CutSuffix(r.Mode, heldMode)
-	if isHeld != (len(r.Credentials) > 0) || r.CredentialRequests < 0 {
+	if !isHeld && len(r.Credentials) > 0 || r.CredentialRequests < 0 {
 		return nil, fmt.Errorf("mode %q with %d credentials", r.Mode, len(r.Credentials))
 	}
 	for _, c := range r.Credentials {
@@ -77,7 +80,7 @@ func ParseRecord(b []byte) (*Record, error) {
 			return nil, err
 		}
 	}
-	r.Mode = mode
+	r.Mode, r.CredentialsLost = mode, isHeld && len(r.Credentials) == 0
 	for p, s := range r.Sent {
 		if strings.HasPrefix(s, "link:") {
 			continue
@@ -125,7 +128,7 @@ func (s store) path(name string) string { return filepath.Join(s.dir, name+".jso
 // save writes r atomically, so a crash leaves the old record or the new one.
 func (s store) save(r *Record) error {
 	disk := *r
-	if len(r.Credentials) > 0 {
+	if len(r.Credentials) > 0 || r.CredentialsLost {
 		disk.Mode += heldMode
 	}
 	b, err := json.Marshal(&disk)
