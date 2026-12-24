@@ -19,7 +19,7 @@
 # 29.10.2-r0 for its security fixes, which v3.24 does not have: the one pin that may come
 # from edge, because the image takes only its rebuild (engine-nonpie; ADR 0005, "Docker
 # Engine ahead of v3.24"). linux-virt moved to 6.18.70-r0 with it, and to 6.18.71-r0 on
-# 2026-12-24.
+# 2026-12-24, with containerd 2.3.9-r0 (CVE-2026-53490, CVE-2026-156993, CVE-2026-156994).
 #
 # Every pinned file is also kept in this repository's `guest-inputs` pre-release, which
 # the builds fall back to when the URL no longer serves it (ADR 0005). Changing a pin
@@ -39,7 +39,7 @@ busybox-static c20eb385b7b283b15141ffbe78c9bbe8684a6fda9c4a28f0c0a9052e1c46d8da 
 # packages' other dependencies come from the entries here (iptables, the CA bundle,
 # BusyBox for /bin/sh); system.spec installs only the files the guest runs.
 docker-engine  66c1fac90d0caf7a1652204a80aeedd3338de9ffd03b6e657850f1ca7d74244e https://dl-cdn.alpinelinux.org/alpine/edge/community/x86_64/docker-engine-29.10.2-r0.apk
-containerd     a7253ee3437614d3ca1950706aa4dc900ccba9eefb4a7f3c0439dc513fe1de6e https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/containerd-2.3.8-r0.apk
+containerd     4e3bf785942cefc699afd53613ec01553f537524862c4f8b627474c33c65952a https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/containerd-2.3.9-r0.apk
 # dockerd, docker-proxy, containerd and the shim of the two packages above, rebuilt
 # without PIE from the same aports commits and distfiles (ADR 0005, "The engine without
 # PIE"); the image takes these four files from here. Bumping docker-engine or containerd
