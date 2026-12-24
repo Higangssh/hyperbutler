@@ -338,7 +338,7 @@ func (t *toolset) sandboxTask(ctx context.Context, in sandboxTaskIn) (any, error
 	out := SandboxTaskStatus{Task: taskResult(r.Task), Blocked: []SandboxBlocked{}, BlockedUnlisted: r.BlockedUnlisted, UntrustedNote: sandboxNote}
 	for i, b := range r.Blocked {
 		if i == maxBlocked {
-			out.BlockedUnlisted += uint64(len(r.Blocked) - i)
+			out.BlockedUnlisted += uint64(len(r.Blocked) - i) //nolint:gosec // G115: i is below the length
 			out.Truncated = true
 			break
 		}

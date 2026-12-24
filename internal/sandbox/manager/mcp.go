@@ -100,7 +100,7 @@ func openFolder(path string) (at, id string, err error) {
 	}
 	// Without its prefix, Windows reads some names in another way.
 	if _, again, err := identify(at); err != nil || again != id {
-		return "", "", errors.New("Windows does not find it by its own name again")
+		return "", "", errors.New("it is not found by its own name again")
 	}
 	return at, id, nil
 }
@@ -131,7 +131,7 @@ func identify(path string) (at, id string, err error) {
 		return "", "", fmt.Errorf("its file system does not say which folder it is: %w", err)
 	}
 	buf := make([]uint16, windows.MAX_LONG_PATH)
-	n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
+	n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0) //nolint:gosec // G115: a constant length
 	if err != nil {
 		return "", "", err
 	}
