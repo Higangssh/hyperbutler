@@ -59,6 +59,8 @@ func sandboxCredential(args []string, stdin io.Reader, stdout, stderr io.Writer)
 }
 
 // credentialAdvice is what add prints: hyperbutler's own limit counts requests, not money.
+//
+//nolint:gosec // G101: a text about keys, no key
 const credentialAdvice = `Use a key that is only for this, and set a spending limit for it at the provider.
 Other programs that run as you can read it from Windows Credential Manager.
 `

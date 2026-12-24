@@ -546,7 +546,7 @@ func (x *exchange) run(self string) *refusal {
 	}
 
 	x.up.wait(cancel, rt.method != http.MethodPost)
-	in, err := e.up.RoundTrip(out)
+	in, err := e.up.RoundTrip(out) //nolint:bodyclose // x.after closes it when the exchange ends
 	x.up.wait(nil, false)
 	if err != nil {
 		a.count(rt, "none")

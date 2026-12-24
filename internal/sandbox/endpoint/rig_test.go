@@ -121,7 +121,7 @@ func newRig(t testing.TB, h http.HandlerFunc, mod func(*Config, *limits)) *rig {
 		r.mu.Unlock()
 		h(w, q)
 	}))
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}} //nolint:gosec // G402: a test server
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.StartTLS()
 	c := Config{

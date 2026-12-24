@@ -48,7 +48,7 @@ const (
 	KindUDP = "udp"
 	// KindCredentialPath is a request to a credential's endpoint for something that it does not
 	// serve (Name is the method and the path).
-	KindCredentialPath = "credential-path"
+	KindCredentialPath = "credential-path" //nolint:gosec // G101: a kind, no credential
 )
 
 // BlockedName is one thing that was refused, and how often. Name is safe to show: only

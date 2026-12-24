@@ -247,20 +247,20 @@ func TestEcho(t *testing.T) {
 			_, _ = io.WriteString(w, "body")
 		case "redirect":
 			h.Set("Location", "https://evil.example/?k="+testKey)
-			w.WriteHeader(307)
+			w.WriteHeader(http.StatusTemporaryRedirect)
 		case "trailer":
 			h.Set("Trailer", "X-Key")
-			w.WriteHeader(200)
+			w.WriteHeader(http.StatusOK)
 			_, _ = io.WriteString(w, "body")
 			h.Set("X-Key", testKey)
 		case "gzip":
 			h.Set("Content-Encoding", "gzip")
 			_, _ = io.WriteString(w, testKey)
 		case "401":
-			w.WriteHeader(401)
+			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = io.WriteString(w, "invalid key "+testKey[:12]+"...")
 		case "400":
-			w.WriteHeader(400)
+			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, `{"error":"`+testKey+testKey+`"}`)
 		}
 	}, nil)
@@ -680,7 +680,7 @@ func TestEarlyAnswer(t *testing.T) {
 	r := newRig(t, func(w http.ResponseWriter, q *http.Request) {
 		c := http.NewResponseController(w)
 		_ = c.EnableFullDuplex()
-		w.WriteHeader(400)
+		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, "no")
 		_ = c.Flush()
 		_, _ = io.Copy(io.Discard, q.Body)
