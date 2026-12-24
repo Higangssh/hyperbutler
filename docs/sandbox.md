@@ -97,14 +97,15 @@ claude
 The key never enters the session. In there, `ANTHROPIC_AUTH_TOKEN` has a placeholder and
 `ANTHROPIC_BASE_URL` leads to hyperbutler on your computer, which adds the key and passes the request
 on to `api.anthropic.com`. It serves only messages, token counts and the list of models. The session
-cannot reach that host in any other way, so a request with somebody else's key does not get there
-either. A tool that reads only `ANTHROPIC_API_KEY` needs `export ANTHROPIC_API_KEY=$ANTHROPIC_AUTH_TOKEN`
-first.
+cannot connect to that host itself, so a request with somebody else's key does not go there
+directly. A tool that reads only `ANTHROPIC_API_KEY` needs
+`export ANTHROPIC_API_KEY=$ANTHROPIC_AUTH_TOKEN` first.
 
 - **Make a key only for this, in a workspace of its own with a spending limit**
   ([Anthropic's limits](https://platform.claude.com/docs/en/api/rate-limits)). hyperbutler counts
-  requests, not money: a session may make 1000 model requests each time it starts.
-  `--credential-requests N` changes that, and `0` is no limit.
+  requests, not money: a session may make 1000 model requests each time it starts, and one
+  that does not reach Anthropic counts too. `--credential-requests N` changes the number, and `0` is
+  no limit.
 - `--credential` also works with `run --detach`, and with `start` for a session that is stopped. A
   session keeps its credential: `start` attaches it again and says so. `start --no-credential` leaves
   it out.
@@ -130,7 +131,9 @@ no worse than a key in a variable or a file. `hyperbutler uninstall` removes it,
 - send your project to Anthropic, under your account. Every cloud agent does that;
 - send data out through Anthropic, in the `locked` mode too: a request can name a web address, an
   image or an MCP server that Anthropic then calls. An organization can turn off web fetch, and
-  images and PDFs by URL, in its settings there.
+  images and PDFs by URL, in its settings there;
+- reach Anthropic with another key, if a host that the session may reach passes requests on to it, such
+  as a proxy service. What is inside TLS is not seen.
 
 It cannot learn the key, use it after the session has ended, or use it for another host or another
 account.

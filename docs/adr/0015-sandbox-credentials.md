@@ -358,7 +358,9 @@ Go cannot recover from running out of memory, so no buffer grows with what the g
 **hyperbutler cannot limit money**, and does not claim to. What it can do:
 
 - **A session gets 1000 model requests each time its VM starts** (`--credential-requests N`, `0` for
-  no limit). All of its credentials share them. Token counts and model lists do not count. After
+  no limit). All of its credentials share them. Token counts and model lists do not count. A
+  request that then does not reach the provider does count, because an error does not always show
+  how far it got. After
   that the endpoint answers 403. The start prints the number, and the session's record keeps it.
 - **The count belongs to the session, not to a task.** A process that a task left behind would
   otherwise get a new 1000 with each `task start`, under the next task's name. A session that a

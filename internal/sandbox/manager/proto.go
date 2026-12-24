@@ -245,6 +245,8 @@ type Info struct {
 	Created  time.Time `json:"created"`
 	// Credentials are the names of those that the session has, or had when it last ran.
 	Credentials []string `json:"credentials,omitempty"`
+	// CredentialsLost says that it had some, and an older manager lost their names.
+	CredentialsLost bool `json:"credentialsLost,omitempty"`
 	// Task is the session's newest task.
 	Task *task.Record `json:"task,omitempty"`
 }

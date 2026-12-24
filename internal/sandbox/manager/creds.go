@@ -198,6 +198,23 @@ func (a *attached) hosts() []held {
 	return out
 }
 
+// heldHosts are the hosts that the session's credentials keep out of its allow-list, now or when it
+// starts again. The caller holds s.mu.
+func (m *Manager) heldHosts(s *sess) []held {
+	if s.vm != nil {
+		return s.creds.hosts()
+	}
+	var out []held
+	for _, n := range s.rec.Credentials {
+		// Without the entry nobody knows the provider. The start says that it is gone, and leaves
+		// out what does not go with another one.
+		if e, _, err := m.host.Credential(n); err == nil {
+			out = append(out, held{endpoint.Host(e.Provider), n})
+		}
+	}
+	return out
+}
+
 func covers(e egress.Entry, hosts []held) (held, bool) {
 	for _, h := range hosts {
 		if e.Covers(h.host) {

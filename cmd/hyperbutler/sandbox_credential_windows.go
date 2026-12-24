@@ -112,6 +112,9 @@ func credentialAdd(in *install, store *cred.Store, args []string, stdin io.Reade
 	if err := cred.CheckWorkspace(e.Provider, e.Workspace); err != nil {
 		return 2, err
 	}
+	if f, ok := stdin.(*os.File); ok && *asJSON && isConsole(f) {
+		return 2, errors.New("--json asks nothing: give the key on standard input, or leave out --json")
+	}
 	key, err := readKey(stdin, stderr, fmt.Sprintf("The API key for %s (it is not shown): ", e.Provider))
 	if err != nil {
 		return 1, err

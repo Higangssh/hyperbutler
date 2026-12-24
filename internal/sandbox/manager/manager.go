@@ -476,7 +476,7 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 
 func info(s *sess) Info {
 	r := s.rec
-	in := Info{Name: r.Name, Dir: r.Dir, Running: s.live.Load() != nil, Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created, Credentials: slices.Clone(r.Credentials)}
+	in := Info{Name: r.Name, Dir: r.Dir, Running: s.live.Load() != nil, Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created, Credentials: slices.Clone(r.Credentials), CredentialsLost: r.CredentialsLost}
 	if t := s.tasks.get(0); t != nil {
 		in.Task = t.record()
 	}
@@ -1645,13 +1645,14 @@ func (m *Manager) allow(s *sess, entries []string) (Reply, error) {
 	if egress.Mode(s.rec.Mode) == egress.Open {
 		return Reply{}, fmt.Errorf("%s is in the open mode: nothing is blocked", s.rec.Name)
 	}
+	hosts := m.heldHosts(s)
 	parsed := make([]egress.Entry, 0, len(entries))
 	for _, a := range entries {
 		e, err := egress.ParseEntry(a)
 		if err != nil {
 			return Reply{}, err
 		}
-		if h, taken := covers(e, s.creds.hosts()); taken && s.vm != nil {
+		if h, taken := covers(e, hosts); taken {
 			return Reply{}, heldBy(h)
 		}
 		parsed = append(parsed, e)

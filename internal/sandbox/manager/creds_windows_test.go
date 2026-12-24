@@ -154,8 +154,13 @@ func TestCredentialOfASession(t *testing.T) {
 	r.must(Request{Op: OpStart, Name: "s"}) // it runs already, and nothing was asked
 
 	r.must(Request{Op: OpStop, Name: "s"})
-	r.m.Close()
-	r.reload()
+	for range 2 {
+		if _, err := r.do(Request{Op: OpAllow, Name: "s", Allow: []string{"*.anthropic.com"}}); err == nil || !strings.Contains(err.Error(), "only through the credential work") {
+			t.Errorf("allow while it is stopped: %v", err)
+		}
+		r.m.Close()
+		r.reload()
+	}
 	if _, said, err = r.told(Request{Op: OpStart, Name: "s"}); err != nil || !strings.Contains(said, "attached credentials: work") {
 		t.Fatalf("%v %q", err, said)
 	}
@@ -420,6 +425,9 @@ func TestCredentialRecordForOldManagers(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.reload()
+	if l := r.must(Request{Op: OpList}).Sessions; !slices.ContainsFunc(l, func(i Info) bool { return i.Name == "s" && i.CredentialsLost }) {
+		t.Errorf("%+v", l)
+	}
 	boots := r.h.boots
 	for range 2 {
 		if _, err := r.do(Request{Op: OpStart, Name: "s"}); err == nil || !strings.Contains(err.Error(), "lost which credential") || r.h.boots != boots {

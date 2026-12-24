@@ -783,6 +783,10 @@ func sandboxList(in *install, args []string, stdout, stderr io.Writer) (int, err
 	}
 	t := newTable(stdout, "NAME", "STATE", "KEPT", "NETWORK", "CREDENTIALS", "MEMORY", "NEWEST TASK", "PROJECT")
 	for _, s := range r.Sessions {
+		creds := cmp.Or(strings.Join(s.Credentials, " "), "-")
+		if s.CredentialsLost {
+			creds = "lost"
+		}
 		state := "stopped"
 		if s.Running {
 			state = "running"
@@ -791,7 +795,7 @@ func sandboxList(in *install, args []string, stdout, stderr io.Writer) (int, err
 		if s.Task != nil {
 			newest = taskRef(s.Task) + " " + taskState(s.Task)
 		}
-		t.row(s.Name, state, strconv.FormatBool(s.Kept), s.Mode, cmp.Or(strings.Join(s.Credentials, " "), "-"), strconv.Itoa(s.MemoryMB)+" MiB", newest, s.Dir)
+		t.row(s.Name, state, strconv.FormatBool(s.Kept), s.Mode, creds, strconv.Itoa(s.MemoryMB)+" MiB", newest, s.Dir)
 	}
 	t.flush()
 	return 0, nil
