@@ -37,6 +37,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/ctl"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/endpoint"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/review"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/session"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
@@ -173,6 +174,7 @@ type Manager struct {
 
 	mu       sync.Mutex
 	sessions map[string]*sess
+	budgets  map[string]*endpoint.Budget // see budgetOf
 	lastBusy time.Time
 	// active counts clients being served; the manager does not end under one.
 	active int
@@ -412,6 +414,14 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 			return Reply{}, err
 		}
 	}
+	if req.MCP != nil {
+		if err := m.admit(req); err != nil {
+			return Reply{}, err
+		}
+		if req.Op == OpList {
+			return m.clientList(req.MCP), nil
+		}
+	}
 	switch req.Op {
 	case OpPing:
 		return Reply{Protocol: Protocol, JobBound: m.host.JobBound()}, nil
@@ -441,15 +451,15 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 	case OpRemove:
 		return m.stop(ctx, s, req.Discard, true, progress)
 	case OpDiff:
-		r, keep, err := m.diff(ctx, s, req.StatOnly)
-		if err != nil {
-			return Reply{}, err
+		r, keep, err := m.diff(ctx, s, req)
+		if err != nil || req.MCP != nil {
+			return r, err
 		}
 		return r, keep(req.Console)
 	case OpApply, OpApplyReview:
 		return m.apply(s, req)
 	case OpCommits:
-		return m.commits(ctx, s, req.Branch)
+		return m.commits(ctx, s, req)
 	case OpAllow:
 		return m.allow(s, req.Allow)
 	case OpBlocked:
@@ -476,7 +486,7 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 
 func info(s *sess) Info {
 	r := s.rec
-	in := Info{Name: r.Name, Dir: r.Dir, Running: s.live.Load() != nil, Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created, Credentials: slices.Clone(r.Credentials), CredentialsLost: r.CredentialsLost}
+	in := Info{Name: r.Name, Dir: r.Dir, Running: s.live.Load() != nil, Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created, Credentials: slices.Clone(r.Credentials), CredentialsLost: r.CredentialsLost, MCP: r.MCP}
 	if t := s.tasks.get(0); t != nil {
 		in.Task = t.record()
 	}
@@ -543,6 +553,11 @@ func (m *Manager) reserve(req *Request, limit int64) (*sess, error) {
 	if err := CheckName(name); err != nil {
 		return nil, err
 	}
+	if req.MCP != nil {
+		if err := m.roomForClient(); err != nil {
+			return nil, err
+		}
+	}
 	if m.sessions[name] != nil {
 		return nil, fmt.Errorf("a session named %s exists; `hyperbutler sandbox start %s` runs it, `hyperbutler sandbox rm %s` removes it", name, name, name)
 	}
@@ -563,7 +578,11 @@ func (m *Manager) reserve(req *Request, limit int64) (*sess, error) {
 				Name: name, Slot: slot, Dir: req.Dir, Kept: req.Kept, Mode: req.Mode, Allow: req.Allow,
 				CPUs: cpus, MemoryMB: mem, Created: time.Now().UTC().Truncate(time.Second),
 				Credentials: slices.Clone(req.Credentials), CredentialRequests: limit,
+				DirID: req.dirID,
 			}}
+			if req.MCP != nil {
+				s.rec.MCP, s.rec.Server = true, req.MCP.Server
+			}
 			m.sessions[name] = s
 			return s, nil
 		}
@@ -611,13 +630,25 @@ func (m *Manager) run(ctx context.Context, req *Request, progress func(string), 
 	case len(req.Credentials) > 0:
 		limit = DefaultCredentialRequests
 	}
-	creds, hook, pol, left, err := m.attach(req.Credentials, limit, req.Mode, req.Allow, req.Proxy, req.NoProxy, unknownCredential)
+	n := network{mode: req.Mode, allow: req.Allow, names: req.Credentials, limit: limit, mcp: req.MCP != nil, proxy: req.Proxy, noProxy: req.NoProxy, gone: unknownCredential}
+	if n.mcp && len(n.names) > 0 {
+		b, err := m.budgetOf(req.MCP, limit)
+		if err != nil {
+			return Reply{}, err
+		}
+		n.budget = b
+	}
+	creds, hook, pol, left, err := m.attach(n)
 	if err != nil {
 		return Reply{}, err
 	}
 	if len(left) > 0 {
 		e, _ := egress.ParseEntry(left[0])
-		h, _ := covers(e, creds.hosts())
+		hosts := creds.hosts()
+		if n.mcp {
+			hosts = append(hosts, providerHosts()...)
+		}
+		h, _ := covers(e, hosts)
 		return Reply{}, heldBy(h)
 	}
 	room := ctl.MaxEnv
@@ -992,7 +1023,7 @@ func (m *Manager) start(ctx context.Context, s *sess, req *Request, progress fun
 	case req.CredentialRequests != nil:
 		limit = *req.CredentialRequests
 	}
-	creds, hook, pol, left, err := m.attach(names, limit, s.rec.Mode, s.rec.Allow, req.Proxy, req.NoProxy, gone)
+	creds, hook, pol, left, err := m.attach(network{mode: s.rec.Mode, allow: s.rec.Allow, names: names, limit: limit, mcp: s.rec.MCP, proxy: req.Proxy, noProxy: req.NoProxy, gone: gone})
 	if err != nil {
 		return Reply{}, err
 	}
@@ -1041,7 +1072,7 @@ func (m *Manager) stop(ctx context.Context, s *sess, discard, remove bool, progr
 		if s.vm == nil {
 			return Reply{}, fmt.Errorf("%s is stopped, so its changes cannot be listed; `hyperbutler sandbox start %s` runs it, --discard removes it with whatever it holds", s.rec.Name, s.rec.Name)
 		}
-		items, err := m.changesLocked(ctx, s)
+		items, err := m.changesLocked(ctx, s, false)
 		if err != nil {
 			return Reply{}, fmt.Errorf("list the session's changes: %w; --discard removes it anyway", err)
 		}
@@ -1147,7 +1178,10 @@ func askShutdown(ctx context.Context, vm VM) error {
 // them, makes them the review that apply writes. A change this computer's file already
 // matches is left out: it was applied, or the user made the same edit. The caller holds
 // s.mu.
-func (m *Manager) changesLocked(ctx context.Context, s *sess) ([]session.Item, error) {
+//
+// For an MCP client nothing is compared: a session could write a guess into a file, and learn
+// from the list whether the one here says the same.
+func (m *Manager) changesLocked(ctx context.Context, s *sess, client bool) ([]session.Item, error) {
 	if s.vm == nil {
 		return nil, fmt.Errorf("%s is stopped; `hyperbutler sandbox start %s` runs it", s.rec.Name, s.rec.Name)
 	}
@@ -1184,7 +1218,7 @@ func (m *Manager) changesLocked(ctx context.Context, s *sess) ([]session.Item, e
 	}
 	kept := items[:0]
 	for _, it := range items {
-		if it.Refused == "" {
+		if it.Refused == "" && !client {
 			host, ok := hostFile(root, it.Path)
 			key := review.FoldKey(it.Path)
 			if it.Change.Delete {
@@ -1277,10 +1311,15 @@ var kindNames = map[wire.Kind]string{wire.Added: "added", wire.Modified: "modifi
 
 // diff reads the session's changes for showing them. keep makes them a review; the caller
 // calls it once they are printed, and says whether that was to a console.
-func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, keep func(bool) error, _ error) {
+//
+// An MCP client gets no review. It sees what a file here holds only if that is what the session
+// got: a session can make a file with the name of one that was left out as a secret, or that has
+// got a secret since, and the diff would have that.
+func (m *Manager) diff(ctx context.Context, s *sess, req *Request) (_ Reply, keep func(bool) error, _ error) {
+	statOnly, client := req.StatOnly, req.MCP != nil
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	items, err := m.changesLocked(ctx, s)
+	items, err := m.changesLocked(ctx, s, client)
 	if err != nil {
 		return Reply{}, nil, err
 	}
@@ -1297,6 +1336,9 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 	text := 0
 	for _, it := range items {
 		d := DiffItem{Path: review.Escape(it.Path), Shown: it.Shown, Kind: kindNames[it.Kind], Risk: string(it.Risk), Refused: it.Refused}
+		if client && len(req.Paths) > 0 && !slices.Contains(req.Paths, d.Path) {
+			continue
+		}
 		seen := false
 		if it.Refused == "" {
 			host, ok := hostFile(root, it.Path)
@@ -1307,6 +1349,14 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 				d.Conflict = true
 			default:
 				d.Conflict = sha256.Sum256(host) != *it.Change.Base
+			}
+			if client && d.Conflict {
+				if it.Change.Base != nil {
+					d.Unshown = true
+					r.Items = append(r.Items, d)
+					continue
+				}
+				host = nil // all that the session has, as for a new file
 			}
 			td := review.TextDiff(host, it.Change.Data)
 			d.Added, d.Removed, d.Binary = td.Added, td.Removed, td.Binary
@@ -1321,6 +1371,9 @@ func (m *Manager) diff(ctx context.Context, s *sess, statOnly bool) (_ Reply, ke
 			shown[it.Path] = true
 		}
 		r.Items = append(r.Items, d)
+	}
+	if client {
+		return r, nil, nil
 	}
 	if !statOnly {
 		r.Review = reviewID(items, shown)
@@ -1395,6 +1448,9 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 	from, err := s.toApply(req)
 	if err != nil {
 		return Reply{}, err
+	}
+	if s.rec.MCP && !req.Confirmed {
+		return Reply{About: about(s), Review: from.id, Confirm: true}, s.needsPerson("apply", " --all")
 	}
 	want := map[string]bool{}
 	for _, p := range req.Paths {
@@ -1555,9 +1611,13 @@ var branchRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,100}$`)
 // commits fetches the commits the agent made into a branch of the project: never a
 // checkout, and no ref but that branch (ADR 0009). The bundle is the guest's, so its head
 // is checked first, fsck is on, and no hook of the project runs.
-func (m *Manager) commits(ctx context.Context, s *sess, branch string) (Reply, error) {
+func (m *Manager) commits(ctx context.Context, s *sess, req *Request) (Reply, error) {
+	branch := req.Branch
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.rec.MCP && !req.Confirmed {
+		return Reply{About: about(s), Confirm: true}, s.needsPerson("commits", "")
+	}
 	if s.vm == nil {
 		return Reply{}, fmt.Errorf("%s is stopped; `hyperbutler sandbox start %s` runs it", s.rec.Name, s.rec.Name)
 	}
@@ -1782,7 +1842,7 @@ func (m *Manager) Serve(ctx context.Context, c net.Conn) {
 			return
 		}
 	}
-	if req.Op == OpTerm {
+	if req.Op == OpTerm && req.MCP == nil {
 		g, id, err := m.Term(ctx, &req)
 		if err != nil {
 			_ = enc.Encode(Reply{Error: err.Error()})
@@ -1831,12 +1891,19 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 		}
 		answered <- answer{ok, next.Console, next.Review}
 	}()
-	s, err := m.find(req.Name)
+	var s *sess
+	var err error
+	if req.MCP != nil {
+		err = m.admit(req)
+	}
+	if err == nil {
+		s, err = m.find(req.Name)
+	}
 	if err != nil {
 		_ = enc.Encode(Reply{Error: err.Error()})
 		return
 	}
-	r, keep, err := m.diff(ctx, s, req.StatOnly)
+	r, keep, err := m.diff(ctx, s, req)
 	if err != nil {
 		_ = enc.Encode(Reply{Error: err.Error()})
 		return
@@ -1846,7 +1913,7 @@ func (m *Manager) serveDiff(ctx context.Context, req *Request, br *bufio.Reader,
 		return // it left, or cannot have printed what it does not have yet
 	default:
 	}
-	if err := enc.Encode(r); err != nil || req.StatOnly {
+	if err := enc.Encode(r); err != nil || req.StatOnly || req.MCP != nil {
 		return
 	}
 	a := <-answered

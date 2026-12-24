@@ -85,6 +85,7 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
       Writes changes of the last diff printed to a console. A diff in a file or a pager is
       applied with the ID it printed to standard error, and a diff --json with the ID at its
       end. --json needs --review.
+      If an MCP client made the session, apply and commits ask at a console first.
   hyperbutler sandbox commits NAME [--branch BRANCH] [--json]   fetch the agent's commits into a branch
   hyperbutler sandbox allow NAME ENTRY... [--json]   widen a running session's network
   hyperbutler sandbox blocked NAME [--json]   what it asked for and did not get
@@ -151,9 +152,9 @@ func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, 
 	case "diff":
 		return sandboxDiff(in, rest, stdout, stderr)
 	case "apply":
-		return sandboxApply(in, rest, stdout, stderr)
+		return sandboxApply(in, rest, stdin, stdout, stderr)
 	case "commits":
-		return sandboxCommits(in, rest, stdout, stderr)
+		return sandboxCommits(in, rest, stdin, stdout, stderr)
 	case "allow":
 		return sandboxAllow(in, rest, stdout, stderr)
 	case "blocked":
@@ -762,6 +763,14 @@ func sandboxOne(in *install, req *manager.Request, stderr io.Writer) (manager.Re
 	return c.Do(req, func(p string) { _, _ = fmt.Fprintln(stderr, p) })
 }
 
+// origin says who made a session.
+func origin(s *manager.Info) string {
+	if s.MCP {
+		return "mcp"
+	}
+	return "cli"
+}
+
 func sandboxList(in *install, args []string, stdout, stderr io.Writer) (int, error) {
 	pos, asJSON, err := addedJSONFlag("sandbox ls", args, stderr)
 	if err != nil {
@@ -781,7 +790,7 @@ func sandboxList(in *install, args []string, stdout, stderr io.Writer) (int, err
 		_, _ = fmt.Fprintln(stdout, "no sessions")
 		return 0, nil
 	}
-	t := newTable(stdout, "NAME", "STATE", "KEPT", "NETWORK", "CREDENTIALS", "MEMORY", "NEWEST TASK", "PROJECT")
+	t := newTable(stdout, "NAME", "STATE", "KEPT", "NETWORK", "CREDENTIALS", "MEMORY", "NEWEST TASK", "ORIGIN", "PROJECT")
 	for _, s := range r.Sessions {
 		creds := cmp.Or(strings.Join(s.Credentials, " "), "-")
 		if s.CredentialsLost {
@@ -795,7 +804,7 @@ func sandboxList(in *install, args []string, stdout, stderr io.Writer) (int, err
 		if s.Task != nil {
 			newest = taskRef(s.Task) + " " + taskState(s.Task)
 		}
-		t.row(s.Name, state, strconv.FormatBool(s.Kept), s.Mode, creds, strconv.Itoa(s.MemoryMB)+" MiB", newest, s.Dir)
+		t.row(s.Name, state, strconv.FormatBool(s.Kept), s.Mode, creds, strconv.Itoa(s.MemoryMB)+" MiB", newest, origin(&s), s.Dir)
 	}
 	t.flush()
 	return 0, nil
@@ -932,7 +941,34 @@ func applyRequest(args []string, stderr io.Writer) (_ *manager.Request, asJSON b
 	return req, asJSON, nil
 }
 
-func sandboxApply(in *install, args []string, stdout, stderr io.Writer) (int, error) {
+// atConsole is a variable for the tests, which have none.
+var atConsole = func(stdin io.Reader, stderr io.Writer) bool {
+	f, ok := stderr.(*os.File)
+	return ok && isConsole(f) && isConsole(stdin)
+}
+
+// sandboxPerson is sandboxOne for what brings a session's work into the project. If an MCP client
+// made the session, the manager wants a person's yes, which this asks for at a console. The request
+// then goes out again, for the review that the question was about.
+func sandboxPerson(in *install, req *manager.Request, what string, stdin io.Reader, stderr io.Writer) (manager.Reply, error) {
+	r, err := sandboxOne(in, req, stderr)
+	if err == nil || !r.Confirm || r.About == nil || !atConsole(stdin, stderr) {
+		return r, err
+	}
+	_, _ = fmt.Fprintf(stderr, "An MCP client handed the work in %s over, not a person.\nThis brings %s into %s. Type yes to go on: ", r.About.Name, what, r.About.Dir)
+	line, _ := bufio.NewReader(stdin).ReadString('\n')
+	if !strings.EqualFold(strings.TrimSpace(line), "yes") {
+		return manager.Reply{}, errors.New("nothing was changed: the answer was not yes")
+	}
+	again := *req
+	again.Confirmed = true
+	if req.Op == manager.OpApply {
+		again.Op, again.Review = manager.OpApplyReview, r.Review
+	}
+	return sandboxOne(in, &again, stderr)
+}
+
+func sandboxApply(in *install, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	req, asJSON, err := applyRequest(args, stderr)
 	if err != nil {
 		return 2, err
@@ -940,7 +976,7 @@ func sandboxApply(in *install, args []string, stdout, stderr io.Writer) (int, er
 	if asJSON {
 		return applyAsJSON(in, req, stdout, stderr)
 	}
-	r, err := sandboxOne(in, req, stderr)
+	r, err := sandboxPerson(in, req, "the changes that you read", stdin, stderr)
 	if err != nil {
 		return 1, err
 	}
@@ -964,7 +1000,7 @@ func showApplied(all []manager.Outcome, stdout, stderr io.Writer) int {
 	return code
 }
 
-func sandboxCommits(in *install, args []string, stdout, stderr io.Writer) (int, error) {
+func sandboxCommits(in *install, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	fs := flag.NewFlagSet("sandbox commits", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	branch := fs.String("branch", "", "the branch to fetch into (default sandbox/NAME)")
@@ -976,7 +1012,10 @@ func sandboxCommits(in *install, args []string, stdout, stderr io.Writer) (int, 
 	if len(pos) != 1 {
 		return 2, errors.New("sandbox commits takes one session name")
 	}
-	r, err := sandboxOne(in, &manager.Request{Op: manager.OpCommits, Name: pos[0], Branch: *branch, Needs: jsonNeeds(*asJSON)}, stderr)
+	if *asJSON {
+		stdin = nil // it asks nothing, also in a console
+	}
+	r, err := sandboxPerson(in, &manager.Request{Op: manager.OpCommits, Name: pos[0], Branch: *branch, Needs: jsonNeeds(*asJSON)}, "its commits", stdin, stderr)
 	if err != nil {
 		return 1, err
 	}

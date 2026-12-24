@@ -50,7 +50,7 @@ func printJSON(stdout io.Writer, doc any, code int) (int, error) {
 }
 
 func sessionJSON(s *manager.Info) schema.SandboxSession {
-	out := schema.SandboxSession{Name: s.Name, Dir: s.Dir, Running: s.Running, Kept: s.Kept, Mode: s.Mode, MemoryMB: s.MemoryMB, Created: s.Created, Credentials: append([]string{}, s.Credentials...)}
+	out := schema.SandboxSession{Name: s.Name, Dir: s.Dir, Running: s.Running, Kept: s.Kept, Origin: origin(s), Mode: s.Mode, MemoryMB: s.MemoryMB, Created: s.Created, Credentials: append([]string{}, s.Credentials...)}
 	if s.Task != nil {
 		t := taskJSON(s.Task)
 		out.Task = &t
@@ -66,6 +66,17 @@ func listJSON(r manager.Reply) schema.SandboxList {
 	return doc
 }
 
+func changesJSON(items []manager.DiffItem, stat bool) []schema.SandboxChange {
+	out := make([]schema.SandboxChange, len(items))
+	for i, it := range items {
+		out[i] = schema.SandboxChange{
+			Path: it.Path, Kind: it.Kind, Risk: it.Risk, Refused: it.Refused, Conflict: it.Conflict, Binary: it.Binary,
+			Added: it.Added, Removed: it.Removed, Whole: !stat && it.Refused == "" && !it.Unshown, Text: it.Text,
+		}
+	}
+	return out
+}
+
 // diffAsJSON prints a session's changes as a document that ends with the review's ID. To the
 // manager this is never a console, so a plain apply does not write it, wherever it is printed.
 //
@@ -79,13 +90,7 @@ func diffAsJSON(c interface {
 	if err != nil {
 		return 1, err
 	}
-	doc := schema.SandboxDiff{Schema: SchemaVersion, Session: sessionJSON(r.About), Changes: make([]schema.SandboxChange, len(r.Items)), Review: r.Review}
-	for i, it := range r.Items {
-		doc.Changes[i] = schema.SandboxChange{
-			Path: it.Path, Kind: it.Kind, Risk: it.Risk, Refused: it.Refused, Conflict: it.Conflict, Binary: it.Binary,
-			Added: it.Added, Removed: it.Removed, Whole: !stat && it.Refused == "" && !it.Unshown, Text: it.Text,
-		}
-	}
+	doc := schema.SandboxDiff{Schema: SchemaVersion, Session: sessionJSON(r.About), Changes: changesJSON(r.Items, stat), Review: r.Review}
 	if !stat {
 		if _, err := c.Do(&manager.Request{Op: manager.OpPrinted, Name: name, Review: r.Review}, nil); err != nil {
 			return 1, fmt.Errorf("keep this review for apply: %w", err)

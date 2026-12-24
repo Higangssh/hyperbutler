@@ -81,12 +81,16 @@ const (
 // refuses a request that it does not know, and ignores a field that it does not know. The
 // manager of v0.4 gives none, which reads as 0. 1 added the tasks and the review IDs, 2 what
 // `--json` prints: About, Removed, Commit, Log, LogMore, Allow, and Named and Reason of an
-// Outcome. 3 added OpTaskRecord, 4 the credentials (NeedsCredentials).
-const Protocol = 4
+// Outcome. 3 added OpTaskRecord, 4 the credentials (NeedsCredentials), 5 the requests of MCP
+// clients (Request.MCP).
+const Protocol = 5
 
 // NeedsCredentials is Request.Needs of a request with a credential: an older manager would ignore
 // it, and start the session with the provider's host open.
 const NeedsCredentials = 4
+
+// needsMCP is what a request with a Caller needs: an older manager would take it for the user's.
+const needsMCP = 5
 
 // needs is the lowest protocol of a manager that knows the request.
 func (op Op) needs() int {
@@ -107,6 +111,11 @@ type Request struct {
 	// Needs is the lowest protocol of a manager whose reply has what this client reads. It is
 	// not sent: Do refuses instead, before anything has happened.
 	Needs int `json:"-"`
+
+	// MCP, if set, says that the request is an MCP client's (mcp.go).
+	MCP *Caller `json:"mcp,omitempty"`
+	// dirID is the ID of Dir's folder, once admit has found it.
+	dirID string
 
 	// OpRun.
 	Dir      string   `json:"dir,omitempty"`
@@ -137,7 +146,8 @@ type Request struct {
 	Discard bool `json:"discard,omitempty"`
 
 	// OpDiff.
-	// StatOnly asks for the list alone, which is no review.
+	// StatOnly asks for the list alone, which is no review. With MCP nothing is, and only the
+	// changes in Paths come back, if there are any.
 	StatOnly bool `json:"statOnly,omitempty"`
 
 	// OpPrinted: the diff went to a console, where a person could read it. Anything else can
@@ -150,6 +160,9 @@ type Request struct {
 	// OpApply and OpApplyReview: paths from the review, or All of them but the risky ones.
 	Paths []string `json:"paths,omitempty"`
 	All   bool     `json:"all,omitempty"`
+	// Confirmed says that a person said yes at a console. OpApply, OpApplyReview and OpCommits
+	// need it for a session that an MCP client made (Reply.Confirm).
+	Confirmed bool `json:"confirmed,omitempty"`
 
 	// OpCommits.
 	Branch string `json:"branch,omitempty"`
@@ -201,6 +214,9 @@ type Reply struct {
 	Items    []DiffItem `json:"items,omitempty"`    // OpDiff
 	Review   string     `json:"review,omitempty"`   // OpDiff: the review's ID; none for StatOnly
 	Outcomes []Outcome  `json:"outcomes,omitempty"` // OpApply, OpApplyReview
+	// Confirm comes with the error for a request that is not Confirmed. Review is then the one that
+	// an apply would have written.
+	Confirm bool `json:"confirm,omitempty"`
 
 	Branch  string `json:"branch,omitempty"`  // OpCommits
 	Commits string `json:"commits,omitempty"` // OpCommits: git's words
@@ -247,6 +263,8 @@ type Info struct {
 	Credentials []string `json:"credentials,omitempty"`
 	// CredentialsLost says that it had some, and an older manager lost their names.
 	CredentialsLost bool `json:"credentialsLost,omitempty"`
+	// MCP says that an MCP client made it.
+	MCP bool `json:"mcp,omitempty"`
 	// Task is the session's newest task.
 	Task *task.Record `json:"task,omitempty"`
 }

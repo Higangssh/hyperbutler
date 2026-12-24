@@ -239,7 +239,7 @@ func TestApplyWhileAnotherDiffPrints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, keep, err := r.m.diff(context.Background(), s, false)
+	_, keep, err := r.m.diff(context.Background(), s, &Request{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestReadFirstPrintedLast(t *testing.T) {
 			t.Fatal(err)
 		}
 		read := func() func(bool) error {
-			_, keep, err := r.m.diff(context.Background(), s, false)
+			_, keep, err := r.m.diff(context.Background(), s, &Request{})
 			if err != nil {
 				t.Fatal(err)
 			}

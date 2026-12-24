@@ -376,10 +376,13 @@ type SandboxRun struct {
 
 // SandboxSession is an agent sandbox session.
 type SandboxSession struct {
-	Name     string    `json:"name"`
-	Dir      string    `json:"dir"`
-	Running  bool      `json:"running"`
-	Kept     bool      `json:"kept"`
+	Name    string `json:"name"`
+	Dir     string `json:"dir"`
+	Running bool   `json:"running"`
+	Kept    bool   `json:"kept"`
+	// Origin is cli, or mcp if an MCP client made it. The work of such a session comes into the
+	// project only after a yes at a console.
+	Origin   string    `json:"origin"`
 	Mode     string    `json:"mode"`
 	MemoryMB int       `json:"memoryMB"`
 	Created  time.Time `json:"created"`

@@ -3,6 +3,7 @@
 package manager
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -40,56 +41,72 @@ type attached struct {
 	read func(name string) (cred.Entry, string, error)
 }
 
-// held is a provider's host that a session reaches only through a credential.
+// held is a provider's host that a session reaches only through a credential. name is empty if the
+// session, an MCP client's, has none for it.
 type held struct{ host, name string }
 
-// attach prepares the credentials names for a boot of a session, with its policy. left are the
-// entries of allow that the credentials keep out of it. gone says what to do if a credential is
-// not in the store.
-func (m *Manager) attach(names []string, limit int64, mode string, allow []string, proxy, noProxy string, gone func(name string) string) (a *attached, hook netstack.Egress, pol *egress.Policy, left []string, err error) {
-	if len(names) == 0 {
-		hook, pol, _, err = policyFor(mode, allow, nil)
-		return nil, hook, pol, nil, err
+// network is what a boot gives a session.
+type network struct {
+	mode           string
+	allow          []string
+	names          []string // of the credentials
+	limit          int64
+	budget         *endpoint.Budget // nil: one of its own, with limit
+	mcp            bool             // an MCP client's session
+	proxy, noProxy string
+	// gone says what to do if a credential is not in the store.
+	gone func(name string) string
+}
+
+// attach prepares the credentials for a boot of a session, with its policy. left are the entries of
+// allow that are kept out of it.
+func (m *Manager) attach(n network) (a *attached, hook netstack.Egress, pol *egress.Policy, left []string, err error) {
+	var hosts []held
+	if n.mcp {
+		hosts = providerHosts()
+	}
+	if len(n.names) == 0 {
+		hook, pol, left, err = policyFor(n.mode, n.allow, hosts)
+		return nil, hook, pol, left, err
 	}
 	fail := func(err error) (*attached, netstack.Egress, *egress.Policy, []string, error) {
 		return nil, nil, nil, nil, err
 	}
-	if mode == string(egress.Open) {
+	if n.mode == string(egress.Open) {
 		return fail(errors.New(openText))
 	}
-	if limit < 0 || limit > maxCredentialRequests {
+	if n.limit < 0 || n.limit > maxCredentialRequests {
 		return fail(fmt.Errorf("--credential-requests takes 0, for no limit, to %d", maxCredentialRequests))
 	}
 	a = &attached{read: m.host.Credential}
-	var hosts []held
-	for _, n := range names {
-		if err := cred.CheckName(n); err != nil {
+	for _, name := range n.names {
+		if err := cred.CheckName(name); err != nil {
 			return fail(err)
 		}
-		e, _, err := a.read(n)
+		e, _, err := a.read(name)
 		if errors.Is(err, cred.ErrNotFound) {
-			return fail(errors.New(gone(n)))
+			return fail(errors.New(n.gone(name)))
 		}
 		if err != nil {
 			return fail(err)
 		}
-		a.list = append(a.list, endpoint.Credential{Name: n, Provider: e.Provider})
-		hosts = append(hosts, held{endpoint.Host(e.Provider), n})
+		a.list = append(a.list, endpoint.Credential{Name: name, Provider: e.Provider})
 	}
-	if hook, pol, left, err = policyFor(mode, allow, hosts); err != nil {
+	// Those with a name first: covers takes the first.
+	if hook, pol, left, err = policyFor(n.mode, n.allow, append(a.hosts(), hosts...)); err != nil {
 		return fail(err)
 	}
 	roots, err := m.host.CredentialRoots()
 	if err != nil {
 		return fail(err)
 	}
-	if !usableProxy(proxy) {
+	if !usableProxy(n.proxy) {
 		// The address is not in the text: it can have a password.
 		return fail(errors.New("the proxy for https (proxy.https, or HTTPS_PROXY) is not an address that hyperbutler can use"))
 	}
-	via := (&httpproxy.Config{HTTPSProxy: proxy, NoProxy: noProxy}).ProxyFunc()
+	via := (&httpproxy.Config{HTTPSProxy: n.proxy, NoProxy: n.noProxy}).ProxyFunc()
 	a.ep, err = endpoint.New(endpoint.Config{
-		Credentials: a.list, Read: a.read, Budget: endpoint.NewBudget(limit), Proxy: via, Roots: roots, Refused: pol.Refused, Log: m.log,
+		Credentials: a.list, Read: a.read, Budget: cmp.Or(n.budget, endpoint.NewBudget(n.limit)), Proxy: via, Roots: roots, Refused: pol.Refused, Log: m.log,
 	})
 	if err != nil {
 		return fail(err)
@@ -184,6 +201,9 @@ func (a *attached) owner(variable string) string {
 
 // heldBy is the error for an entry of the allow-list that covers an attached provider's host.
 func heldBy(h held) error {
+	if h.name == "" {
+		return fmt.Errorf("%s is a model provider's: a session that an MCP client makes reaches one only through a credential (hyperbutler mcp --sandbox-credential)", h.host)
+	}
 	return fmt.Errorf("%s is reached only through the credential %s in this session", h.host, h.name)
 }
 
@@ -201,16 +221,20 @@ func (a *attached) hosts() []held {
 // heldHosts are the hosts that the session's credentials keep out of its allow-list, now or when it
 // starts again. The caller holds s.mu.
 func (m *Manager) heldHosts(s *sess) []held {
-	if s.vm != nil {
-		return s.creds.hosts()
-	}
 	var out []held
-	for _, n := range s.rec.Credentials {
-		// Without the entry nobody knows the provider. The start says that it is gone, and leaves
-		// out what does not go with another one.
-		if e, _, err := m.host.Credential(n); err == nil {
-			out = append(out, held{endpoint.Host(e.Provider), n})
+	if s.vm != nil {
+		out = s.creds.hosts()
+	} else {
+		for _, n := range s.rec.Credentials {
+			// Without the entry nobody knows the provider. The start says that it is gone, and
+			// leaves out what does not go with another one.
+			if e, _, err := m.host.Credential(n); err == nil {
+				out = append(out, held{endpoint.Host(e.Provider), n})
+			}
 		}
+	}
+	if s.rec.MCP {
+		out = append(out, providerHosts()...)
 	}
 	return out
 }

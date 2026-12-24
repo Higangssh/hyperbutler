@@ -260,6 +260,9 @@ func (m *Manager) checkJob(req *Request) error {
 	if req.AcceptJobBound || !m.host.JobBound() {
 		return nil
 	}
+	if req.MCP != nil {
+		return errors.New("the sandbox manager runs inside a job object of the program that started it, whose end can end the task; the user has to stop every running session and then run `hyperbutler sandbox ls` once in an ordinary terminal")
+	}
 	first := ""
 	for _, s := range m.list().Sessions {
 		if s.Running {

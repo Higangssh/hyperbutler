@@ -43,6 +43,12 @@ type Record struct {
 	MemoryMB        int       `json:"memoryMB"`
 	DiskMeta        uint64    `json:"diskMeta"`
 	Created         time.Time `json:"created"`
+	// MCP says that an MCP client made the session. On disk, Mode then ends in mcpMode. DirID is
+	// the ID of Dir's folder, for such a session.
+	MCP   bool   `json:"-"`
+	DirID string `json:"dirId,omitempty"`
+	// Server is the Caller.Server that made it.
+	Server string `json:"mcpServer,omitempty"`
 	// Git says the project's history went in, so commits can come out.
 	Git bool `json:"git,omitempty"`
 	// Fetched is the commit `sandbox commits` last brought back.
@@ -55,6 +61,10 @@ type Record struct {
 // heldMode makes a mode that the managers before protocol 4 do not know. They ignore the
 // credentials, and would start the session with the provider's host open; so they refuse it.
 const heldMode = "+credential"
+
+// mcpMode does the same for the sessions of MCP clients, after heldMode. An older manager cannot
+// start such a session, so it can bring nothing of it into the project without asking a person.
+const mcpMode = "+mcp"
 
 // ParseRecord reads and checks a record.
 func ParseRecord(b []byte) (*Record, error) {
@@ -71,7 +81,8 @@ func ParseRecord(b []byte) (*Record, error) {
 	if !filepath.IsAbs(r.Dir) {
 		return nil, fmt.Errorf("project %q is not an absolute path", r.Dir)
 	}
-	mode, isHeld := strings.CutSuffix(r.Mode, heldMode)
+	mode, isMCP := strings.CutSuffix(r.Mode, mcpMode)
+	mode, isHeld := strings.CutSuffix(mode, heldMode)
 	if !isHeld && len(r.Credentials) > 0 || r.CredentialRequests < 0 {
 		return nil, fmt.Errorf("mode %q with %d credentials", r.Mode, len(r.Credentials))
 	}
@@ -80,7 +91,7 @@ func ParseRecord(b []byte) (*Record, error) {
 			return nil, err
 		}
 	}
-	r.Mode, r.CredentialsLost = mode, isHeld && len(r.Credentials) == 0
+	r.Mode, r.CredentialsLost, r.MCP = mode, isHeld && len(r.Credentials) == 0, isMCP
 	for p, s := range r.Sent {
 		if strings.HasPrefix(s, "link:") {
 			continue
@@ -130,6 +141,9 @@ func (s store) save(r *Record) error {
 	disk := *r
 	if len(r.Credentials) > 0 || r.CredentialsLost {
 		disk.Mode += heldMode
+	}
+	if r.MCP {
+		disk.Mode += mcpMode
 	}
 	b, err := json.Marshal(&disk)
 	if err != nil {

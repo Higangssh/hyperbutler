@@ -628,6 +628,31 @@ hyperbutler mcp --allow-write --allow-sandbox=DIR[,DIR] [--sandbox-allow=HOST[,H
 4. MCP's own way to ask the user (elicitation) is not used. The client draws the question and
    sends the answer, so an answer proves nothing about a person.
 
+**What the implementation settled:**
+
+- Every request that the MCP server sends names the caller: a random ID of that server and the
+  listed folders. The manager has a list of what a caller may ask for and refuses the rest, so a
+  mistake in the server does not widen it. The protocol is 5, and the server does not talk to an
+  older manager, which would take such a request for the user's.
+- The record's network mode ends in `+mcp` on disk, as it ends in `+credential` for phase 4. A
+  manager that does not know the origin then cannot start the session, so it cannot skip the
+  question either.
+- A folder is taken only by the name that the user listed. Another path is refused before anything
+  opens it: opening `\\server\share` makes Windows sign in to that server. The listed folder is then
+  opened, and its real path and file ID go into the record. Each later request compares them with
+  what is there now.
+- `sandbox_changes` shows a file of this computer only if it is still what the session got. A session
+  can make a file with the name of a secret that was left out of the copy, and the diff would show
+  the secret. For the same reason its list does not leave out a file that equals the one here: that
+  would tell a session that it has guessed the secret.
+- The question at the console is about the review that the person read, and the answer applies that
+  one by its ID, or nothing if another diff has replaced it.
+- The shared count of model requests is kept in the manager, which can end when no session runs. It
+  then refuses a new session to a server of which it still has one, until the user removes that or
+  restarts the client. So a client cannot get a new count by letting a session run into its limit.
+- `sandbox_task` without a session lists the client's sessions. A client that was restarted, or whose
+  `sandbox_run` took too long, finds them this way.
+
 The limit, which the docs must state: a client that can also run any command as the user can
 imitate a console, or simply edit the project. hyperbutler cannot stop a program that has the
 user's rights. Points 1 and 2 hold for a client that has only the MCP tools. Point 3 is an

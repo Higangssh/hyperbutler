@@ -7,7 +7,8 @@ read the engine's state and, if you allow it, start and stop things (REQ-UX-012,
 
 - The client starts `hyperbutler.exe mcp` and ends it by closing its stdin. Nothing stays
   resident: the server exits within a few seconds of its client, even in the middle of a
-  tool call.
+  tool call. The exception is work handed to an [agent sandbox](#handing-work-to-an-agent-sandbox),
+  which outlives its client: it ends by itself, at its time limit, or when you stop it.
 - It talks only to the engine's Docker API pipe (`\\.\pipe\docker_engine_hyperbutler`, or
   the one `config set pipe` chose) and the installation's files. It opens no network port
   and makes no request of its own: the `status` tool does not make the daily update check
@@ -19,6 +20,8 @@ read the engine's state and, if you allow it, start and stop things (REQ-UX-012,
   `--allow-persistent` lets `run` use the restart policies `always` and `unless-stopped`,
   and `--allow-registry=HOST[,HOST]` lets `pull` use those registries besides Docker Hub.
   Both need `--allow-write`.
+- With `--allow-write`, `--allow-sandbox=DIR[,DIR]` lets a client hand work over to an agent
+  sandbox (not in v0.4.0). It is off by default.
 - Everything it returns goes through the same redaction as `hyperbutler diagnose`
   (`internal/redact`) and is bounded in size.
 
@@ -102,6 +105,72 @@ running" and say how to start it: the `start` tool when the server has `--allow-
 otherwise `hyperbutler start` or a restart of the server with `--allow-write`. While the
 free-space guard has the VM paused, they say that instead of waiting for the VM.
 
+## Handing work to an agent sandbox
+
+> **Not in v0.4.0.** This is on `main` for the next release.
+
+With `--allow-sandbox`, the client can have a command run in an
+[agent sandbox](sandbox.md): a Linux VM of its own, with a copy of a project folder that you
+listed. The folder does not change. You read the result and apply it, in a terminal; the client
+cannot.
+
+```json
+"args": ["mcp", "--allow-write", "--allow-sandbox=C:\\src\\myapp", "--sandbox-allow=registry.npmjs.org"]
+```
+
+| Flag | What it allows |
+|---|---|
+| `--allow-sandbox=DIR[,DIR]` | these project folders, each as a whole; not a folder above or below. A folder with a comma in its name cannot be listed |
+| `--sandbox-allow=HOST[,HOST]` | what these sessions may reach, as `sandbox run --allow` takes it. Without it, nothing |
+| `--sandbox-egress=dev` | also the usual development hosts ([the list](sandbox.md#the-network)). The default is `locked` |
+| `--sandbox-env=NAME[,NAME]` | variables that a command may get. The client sends the name, and the value comes from the environment of `hyperbutler mcp` |
+| `--sandbox-credential=NAME[,NAME]` | [stored API keys](sandbox.md#an-api-key-that-stays-on-your-computer) that every one of these sessions uses, for an agent in it. All sessions that one `hyperbutler mcp` makes share one limit of 1000 model requests. Restarting the client begins a new count |
+
+**Before you add a host, or `dev`:** a client can be tricked by text that it reads. It can then send
+the listed folder, or anything it puts into a command, to any of these hosts that takes uploads.
+`dev` has several, GitHub among them. The hosts of model providers are left out of `dev` here, and
+`--sandbox-allow` refuses them: a session reaches one only through `--sandbox-credential`. With that
+flag the folder can go to the provider, under your account, as with every cloud agent.
+
+**Before you add a variable:** the command decides what happens with its value. It can print it, and
+the client then reads it. Do not list a secret that the client must not know;
+`--sandbox-credential` is made for that.
+
+| Tool | Returns |
+|---|---|
+| `sandbox_run` | copies `folder` into a new session and starts `command` (a list: the program and its arguments) in the background; `limitMinutes` 1 to 480 (default 60), `envNames`. Returns the session, the task, and which files were left out |
+| `sandbox_task_start` | the next command in a running session that `sandbox_run` made |
+| `sandbox_task` | a task's state, and the names that its session asked for and did not get. `waitSeconds` up to 15 waits for the end. Without `session`: the sessions that the client may see, with their newest tasks |
+| `sandbox_output` | the last `tail` lines (default 100, at most 1000), looked for in the last 512 KiB |
+| `sandbox_changes` | the list of changed files, or with `path` one file's diff |
+| `sandbox_task_stop` | ends the task's program; the session stays |
+
+At the time limit the session's VM ends. Its work stays on its disk, but nobody can read it before
+you start the session again (`hyperbutler sandbox start NAME`).
+
+What the client cannot do:
+
+- **Choose the network.** No tool has an argument for it, and one that a tool does not know is
+  refused.
+- **See your own sessions.** It sees those that an MCP client made from a folder that is on the list
+  now. It can have two of the four sessions, and only you remove one.
+- **Apply.** There is no tool for `apply`, `commits`, `allow`, `start` or `rm`, and no flag that adds
+  one. Its `sandbox_changes` is no review, so it does not change what your `apply` writes.
+- **See more of the folder than the session got.** If a file changed on this computer since the copy,
+  its diff is only for you.
+
+`hyperbutler sandbox ls` shows where a session came from. For one from an MCP client, `sandbox apply`
+and `sandbox commits` say so and want a typed `yes` at a console. With `--json` or in a script they
+change nothing and exit with 1.
+
+**What this does not protect against.** A client that can also run any command as you, as most coding
+agents can, does not need these tools: it can edit the project itself, or imitate a console and type
+the `yes`. The question is an obstacle for it, not a boundary. The rest holds for a client that has
+only the tools of this server.
+
+If the sandbox manager is not running, and a program started by your client would end with the client,
+the tools say so. Run `hyperbutler sandbox ls` once in an ordinary terminal then.
+
 ## What it returns
 
 Every result is one JSON object, both as text content and as structured content.
@@ -118,7 +187,8 @@ Every result is one JSON object, both as text content and as structured content.
   `state.unpublishedPorts[].reason`, which are removed from their place and listed in
   `untrustedFields` as `{"field": "state.error", "untrustedText": "..."}`. An error result
   whose cause is such text (dockerd's message for an API error, a registry's pull
-  failure, a failed Docker API connection, the error of a CLI command) is a JSON object:
+  failure, a failed Docker API connection, the error of a CLI command or of the sandbox)
+  is a JSON object:
   `error` is the server's own message, and the other side's text is in `untrustedText`.
   The guest-reported numbers `disk_usage` and `memory` read from the engine log are
   returned only when they are numbers, sizes and times; anything else is left out. The
@@ -142,12 +212,18 @@ Every result is one JSON object, both as text content and as structured content.
 | `start`, `stop`, `config_set` output and error messages | 16 KiB |
 | untrusted text in an error or a `status` field | 4 KiB |
 | pulls at once | 2 |
+| changed files in `sandbox_changes` | 100 |
+| one file's diff | 64 KiB |
+| refused names in `sandbox_task`, files left out in `sandbox_run` | 50 each |
+| a sandbox command | 256 arguments, 64 KiB |
 | one result | 256 KiB; a larger one becomes an error that says so |
 | one request from the client | 1 MiB per line |
 | Docker API answer decoded whole | 8 MiB |
 
 Read tools time out after 20 s; container actions, `run`, `config_set`, `diagnose` and the
-single deletes after 2 minutes; `start` and `stop` after 4; `pull` after 10 (enough for a
+single deletes after 2 minutes, as do the sandbox tools but `sandbox_task` (35 s),
+`sandbox_output` (20 s) and `sandbox_run` (4 minutes; the copy goes on, and `sandbox_task`
+shows the session then); `start` and `stop` after 4; `pull` after 10 (enough for a
 large image on a slow line; it also bounds how long a pull holds one of the 2 slots);
 `prune` after 15.
 

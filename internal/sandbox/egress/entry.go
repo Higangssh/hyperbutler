@@ -194,11 +194,16 @@ func isHex(s string) bool {
 	return true
 }
 
+// ProviderHosts are the model providers' API hosts in DevPreset.
+func ProviderHosts() []string {
+	return []string{"api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"}
+}
+
 // DevPreset is the dev mode's list: exact names only, because a wildcard under a zone
 // where anyone can get a name would allow that zone's every tenant (ADR 0009). New does
 // not add it by itself.
 func DevPreset() []Entry {
-	names := []string{
+	names := append([]string{
 		// npm
 		"registry.npmjs.org",
 		// PyPI
@@ -218,9 +223,7 @@ func DevPreset() []Entry {
 		"gitlab.com",
 		// Docker Hub
 		"registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com",
-		// Model providers' API hosts
-		"api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com",
-	}
+	}, ProviderHosts()...)
 	out := make([]Entry, 0, len(names)+1)
 	for _, n := range names {
 		out = append(out, Entry{Name: n})

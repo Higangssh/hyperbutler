@@ -30,6 +30,7 @@ func cmdMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	allowDelete := fs.Bool("allow-delete", false, "with --allow-write: add the tools that delete: container_rm, image_rm, volume_rm, prune")
 	allowPersistent := fs.Bool("allow-persistent", false, "with --allow-write: let run use the restart policies always and unless-stopped, which bring a container back at every engine start")
 	allowRegistry := fs.String("allow-registry", "", "with --allow-write: registry hosts pull may use besides Docker Hub, comma-separated, such as ghcr.io,registry.corp.example:5000 (never an IP address, localhost or *.docker.internal)")
+	sandbox := addMCPSandboxFlags(fs)
 	if err := parseArgs(fs, args); err != nil {
 		return err
 	}
@@ -45,6 +46,10 @@ func cmdMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	case len(registries) > 0 && !*allowWrite:
 		return usagef("mcp: %v", mcpserver.ErrRegistryNeedsWrite)
 	}
+	sandboxes, err := sandbox.options(*allowWrite)
+	if err != nil {
+		return usagef("mcp: %v", err)
+	}
 	if mcpenv.Dropped != "" {
 		_, _ = fmt.Fprintf(stderr, "hyperbutler: mcp: ignoring %s=%q: not a list of key=value pairs\n", mcpenv.Key, mcpenv.Dropped)
 	}
@@ -56,7 +61,7 @@ func cmdMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	o := mcpserver.Options{
 		AllowWrite: *allowWrite, AllowDelete: *allowDelete,
-		AllowPersistent: *allowPersistent, AllowRegistries: registries,
+		AllowPersistent: *allowPersistent, AllowRegistries: registries, Sandbox: sandboxes,
 		Host:    &mcpHost{},
 		Dial:    func(ctx context.Context, pipe string) (net.Conn, error) { return winipc.DialPipe(ctx, pipe) },
 		Version: buildVersion(),

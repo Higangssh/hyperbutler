@@ -280,6 +280,13 @@ make up the second part, but not the first.
 - A task's record goes when its session is removed, and only the newest 10 tasks are kept. Save
   the JSON if you need it for longer.
 
+### From an AI client
+
+`hyperbutler mcp --allow-write --allow-sandbox=C:\src\myapp` lets an MCP client hand work over in
+the same way, from the folders and with the network that you choose ([docs/mcp.md](mcp.md#handing-work-to-an-agent-sandbox)).
+It cannot apply the result. `sandbox ls` shows `mcp` as the origin of such a session, and `apply` and
+`commits` ask you at a console, once more, before they bring its work into the project.
+
 ## Bringing the work out
 
 ```powershell

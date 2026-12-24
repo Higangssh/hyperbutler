@@ -5,7 +5,8 @@
 // network port.
 //
 // The tools are read-only unless Options.AllowWrite (start, stop, container start, stop
-// and restart, run, pull, config_set); deletions need Options.AllowDelete on top. A tool
+// and restart, run, pull, config_set); deletions need Options.AllowDelete on top, and the
+// agent sandbox Options.Sandbox. Work handed to a sandbox outlives the server. A tool
 // the options leave out is not listed and cannot be called. Every result goes through
 // internal/redact, is bounded in size (lists, lines, bytes) and says truncated: true when
 // something was cut. Text written by containers, dockerd, the guest, a registry or
@@ -66,7 +67,9 @@ type Options struct {
 	// AllowRegistries are the registry hosts (host or host:port, as ParseRegistries
 	// returns them) pull may name besides Docker Hub.
 	AllowRegistries []string
-	Host            Host
+	// Sandbox, if set (which needs AllowWrite), adds the tools of tools_sandbox.go.
+	Sandbox *SandboxOptions
+	Host    Host
 	// Dial connects to the Docker API pipe Host.Pipe named.
 	Dial func(ctx context.Context, pipe string) (net.Conn, error)
 	// Version is hyperbutler's, for the initialize answer.
@@ -89,6 +92,10 @@ func New(o Options) (*mcp.Server, error) {
 		return nil, ErrPersistentNeedsWrite
 	case len(o.AllowRegistries) > 0 && !o.AllowWrite:
 		return nil, ErrRegistryNeedsWrite
+	case o.Sandbox != nil && !o.AllowWrite:
+		return nil, ErrSandboxNeedsWrite
+	case o.Sandbox != nil && (o.Sandbox.Sandbox == nil || len(o.Sandbox.Folders) == 0):
+		return nil, errors.New("mcpserver: the sandbox tools need a Sandbox and a folder")
 	}
 	if o.Host == nil || o.Dial == nil {
 		return nil, errors.New("mcpserver: Host and Dial are required")
@@ -113,6 +120,9 @@ func New(o Options) (*mcp.Server, error) {
 	}
 	if o.AllowDelete {
 		t.addDelete(s)
+	}
+	if o.Sandbox != nil {
+		t.addSandbox(s)
 	}
 	return s, nil
 }
@@ -234,6 +244,9 @@ func instructions(o Options) string {
 		s += " This server may change state (start, stop, run, pull, settings): confirm with the user first. It cannot delete."
 	default:
 		s += " This server is read-only."
+	}
+	if o.Sandbox != nil {
+		s += " The sandbox tools hand work over to a VM of its own and show what became of it. Only the user can bring the result into the project: say which session it is in, and never that it is applied."
 	}
 	return s
 }

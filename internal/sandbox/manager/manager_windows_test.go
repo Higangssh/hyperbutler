@@ -700,7 +700,7 @@ func TestPrintedAfterTheVMEnded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, keep, err := r.m.diff(context.Background(), s, false)
+	_, keep, err := r.m.diff(context.Background(), s, &Request{})
 	if err != nil {
 		t.Fatal(err)
 	}

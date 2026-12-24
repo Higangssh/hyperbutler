@@ -232,7 +232,8 @@ running when you close it; the engine keeps running. See [docs/gui.md](gui.md).
 your editor's AI assistant: `"command": "hyperbutler.exe", "args": ["mcp"]`. It is
 read-only (status, containers, logs, images, volumes, disk and memory use, settings,
 diagnose); `--allow-write` adds start, stop, run, pull and `config_set`, and
-`--allow-delete` the deletes. Results are redacted and bounded, and it exits with its
+`--allow-delete` the deletes. After v0.4.0, `--allow-sandbox=DIR` lets a client hand work
+to an [agent sandbox](sandbox.md), whose result only you can apply. Results are redacted and bounded, and it exits with its
 client. See [docs/mcp.md](mcp.md).
 
 ## Troubleshooting and uninstalling

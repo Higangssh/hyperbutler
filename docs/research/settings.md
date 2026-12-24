@@ -537,7 +537,7 @@ and its `Set-Content -Encoding utf8` puts a byte order mark first. To save a doc
     task ended; and `changedUnlisted`.
 - `sandbox run --detach` (added 2026-12-22): `schema`, `session` (`name`, `dir`, `running`,
   `kept`, `mode`, `memoryMB`, `created`, and since 2026-12-24 `credentials`, the names of the stored
-  credentials that it has), `files` and `bytes` (what was copied), `skipped` (what
+  credentials that it has, and `origin`, `cli` or `mcp`: who made it), `files` and `bytes` (what was copied), `skipped` (what
   was left out: `path`, `reason`) and `task`, as above. The other documents have the task in
   `session`; this one has it only next to it. When the command exits with 4, because the
   session did not take the task, it and `task start` still print the document.

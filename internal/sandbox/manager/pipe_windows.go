@@ -235,6 +235,8 @@ func (c *Client) keptBy(all []Info) {
 func (c *Client) tooOld(op Op, needs int) error {
 	what := "does not know this command"
 	switch {
+	case needs >= needsMCP:
+		what = "does not know MCP clients"
 	case needs >= NeedsCredentials:
 		what = "does not know credentials"
 	case op.needs() <= c.protocol:
@@ -292,8 +294,12 @@ func (c *Client) Close() error { return c.c.Close() }
 
 // Do sends req and returns its reply, telling progress what the manager says meanwhile.
 func (c *Client) Do(req *Request, progress func(string)) (Reply, error) {
-	if max(req.Op.needs(), req.Needs) > c.protocol {
-		return Reply{}, c.tooOld(req.Op, req.Needs)
+	needs := req.Needs
+	if req.MCP != nil {
+		needs = max(needs, needsMCP)
+	}
+	if max(req.Op.needs(), needs) > c.protocol {
+		return Reply{}, c.tooOld(req.Op, needs)
 	}
 	j, err := json.Marshal(req)
 	if err != nil {
