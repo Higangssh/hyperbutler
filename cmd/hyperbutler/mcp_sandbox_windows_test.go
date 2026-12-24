@@ -13,6 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/windows"
+
+	"github.com/Higangssh/hyperbutler/internal/broker"
 	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/manager"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
@@ -142,6 +145,15 @@ func TestMCPSandboxManager(t *testing.T) {
 		t.Errorf("%d %s", started, s)
 	}
 	canLeaveJob = func() bool { return true }
+	// On a PC where nothing has made the home folder yet, the manager's log would.
+	t.Setenv("HYPERBUTLER_HOME", filepath.Join(t.TempDir(), "home"))
+	startSandboxManager = func(in *install) error {
+		started++
+		if err := takenByBroker(in.l.Home); err != nil {
+			t.Errorf("the home folder of a first use: %v", err)
+		}
+		return errors.New("started one")
+	}
 	if s, isErr := mcpCall(t, cs, "sandbox_task", nil); !isErr || !strings.Contains(s, "started one") || started != 1 {
 		t.Errorf("%d %s", started, s)
 	}
@@ -151,6 +163,23 @@ func TestMCPSandboxManager(t *testing.T) {
 	if s, isErr := mcpCall(t, cs, "sandbox_task", nil); !isErr || !strings.Contains(s, "DisableSandbox") || started != 1 {
 		t.Errorf("%d %s", started, s)
 	}
+}
+
+func takenByBroker(dir string) error {
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(p, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	return broker.ValidateDataDir(h, tu.User.Sid.String())
 }
 
 // TestSandboxAsksAPerson: apply and commits of a session that an MCP client made (REQ-SBX-016).

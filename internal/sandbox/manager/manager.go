@@ -1450,7 +1450,14 @@ func (m *Manager) apply(s *sess, req *Request) (Reply, error) {
 		return Reply{}, err
 	}
 	if s.rec.MCP && !req.Confirmed {
-		return Reply{About: about(s), Review: from.id, Confirm: true}, s.needsPerson("apply", " --all")
+		args := " --all"
+		if req.Op == OpApplyReview {
+			args = " --review " + from.id
+			if req.All {
+				args += " --all"
+			}
+		}
+		return Reply{About: about(s), Review: from.id, Confirm: true}, s.needsPerson("apply", args)
 	}
 	want := map[string]bool{}
 	for _, p := range req.Paths {

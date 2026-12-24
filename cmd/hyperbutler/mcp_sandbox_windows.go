@@ -18,9 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Higangssh/hyperbutler/internal/engine"
 	"github.com/Higangssh/hyperbutler/internal/mcpserver"
-	"github.com/Higangssh/hyperbutler/internal/policy"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/manager"
@@ -157,16 +155,9 @@ var canLeaveJob = winjob.CanLeave
 // client, and the task with it.
 var errManagerInTerminal = errors.New("the sandbox manager does not run, and one started from here would end with this client; the user has to run `hyperbutler sandbox ls` once in an ordinary terminal, and then this works")
 
-func (h *mcpSandbox) open() (*install, error) {
-	if err := policyRefuses("hyperbutler sandbox", policy.NameDisableSandbox, machinePolicy().Mandatory.DisableSandbox.V); err != nil {
-		return nil, err
-	}
-	return openInstall()
-}
-
 // do sends a request for the client. It returns when ctx ends, while the manager goes on.
 func (h *mcpSandbox) do(ctx context.Context, req *manager.Request) (manager.Reply, error) {
-	in, err := h.open()
+	in, err := openForSandbox()
 	if err != nil {
 		return manager.Reply{}, err
 	}
@@ -212,14 +203,9 @@ func (h *mcpSandbox) Run(ctx context.Context, w mcpserver.SandboxWork) (schema.S
 	if err := h.fill(req, w); err != nil {
 		return fail(err)
 	}
-	in, err := h.open()
+	in, err := openForSandbox()
 	if err != nil {
 		return fail(err)
-	}
-	for _, d := range []string{in.l.Home, in.l.Data} { // as cmdSandbox does
-		if err := engine.MkdirPrivate(d); err != nil {
-			return fail(err)
-		}
 	}
 	if err := ensureSandboxImage(in, nil, io.Discard, io.Discard); err != nil {
 		return fail(err)

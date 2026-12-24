@@ -190,6 +190,15 @@ type Request struct {
 	Offset int64 `json:"offset,omitempty"`
 }
 
+// Caller marks a request that `hyperbutler mcp` makes for its client.
+type Caller struct {
+	// Server is that process, by a random ID of 32 hex digits. The model requests of all sessions
+	// that it makes count together.
+	Server string `json:"server"`
+	// Folders are the ones that the user listed. A project is one of them, never one below.
+	Folders []string `json:"folders"`
+}
+
 // Reply is one JSON line to the client: any number with Progress, then one without. Text
 // that came from the guest is escaped before it gets here.
 type Reply struct {

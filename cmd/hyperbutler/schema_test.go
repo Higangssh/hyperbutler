@@ -172,11 +172,11 @@ func TestSchemaFields(t *testing.T) {
 	checkKeys(t, "sandbox run --detach", schema.SandboxRun{Schema: 1, Files: 1, Bytes: 1, Skipped: []schema.SandboxSkipped{{Path: "p", Reason: "r"}}, Task: tk,
 		Session: schema.SandboxSession{Name: "s", Dir: "d", Running: true, Kept: true, Mode: "dev", MemoryMB: 1, Created: now}},
 		taskKeys("task.", "schema", "session", "files", "bytes", "skipped", "skipped[].path", "skipped[].reason", "task",
-			"session.name", "session.dir", "session.running", "session.kept", "session.mode", "session.memoryMB", "session.created", "session.credentials"))
+			"session.name", "session.dir", "session.running", "session.kept", "session.origin", "session.mode", "session.memoryMB", "session.created", "session.credentials"))
 
 	sess := schema.SandboxSession{Name: "s", Dir: "d", Running: true, Kept: true, Mode: "dev", MemoryMB: 1, Created: now, Task: &tk}
 	sessKeys := func(at string, more ...string) []string {
-		for _, k := range []string{"name", "dir", "running", "kept", "mode", "memoryMB", "created", "credentials", "task"} {
+		for _, k := range []string{"name", "dir", "running", "kept", "origin", "mode", "memoryMB", "created", "credentials", "task"} {
 			more = append(more, at+k)
 		}
 		return taskKeys(at+"task.", more...)

@@ -101,6 +101,25 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
 // detachKey leaves a terminal; the session goes on.
 const detachKey = 0x1d // Ctrl+]
 
+// openForSandbox is openInstall for everything that talks to the sandbox manager or starts it.
+func openForSandbox() (*install, error) {
+	if err := policyRefuses("hyperbutler sandbox", policy.NameDisableSandbox, machinePolicy().Mandatory.DisableSandbox.V); err != nil {
+		return nil, err
+	}
+	in, err := openInstall()
+	if err != nil {
+		return nil, err
+	}
+	// Before anything makes a folder in it: the broker takes only a data folder that is this
+	// user's alone, and a session can come before the first `hyperbutler start`.
+	for _, d := range []string{in.l.Home, in.l.Data} {
+		if err := engine.MkdirPrivate(d); err != nil {
+			return nil, err
+		}
+	}
+	return in, nil
+}
+
 func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		_, _ = fmt.Fprint(stdout, sandboxUsage)
@@ -117,19 +136,8 @@ func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, 
 	if args[0] == "credential" {
 		return sandboxCredential(args[1:], stdin, stdout, stderr)
 	}
-	if err := policyRefuses("hyperbutler sandbox", policy.NameDisableSandbox, machinePolicy().Mandatory.DisableSandbox.V); err != nil {
-		return 1, err
-	}
-	in, err := openInstall()
+	in, err := openForSandbox()
 	if err != nil {
-		return 1, err
-	}
-	// Before anything makes a folder in it: the broker takes only a data folder that is this
-	// user's alone, and a session can come before the first `hyperbutler start`.
-	if err := engine.MkdirPrivate(in.l.Home); err != nil {
-		return 1, err
-	}
-	if err := engine.MkdirPrivate(in.l.Data); err != nil {
 		return 1, err
 	}
 	sub, rest := args[0], args[1:]

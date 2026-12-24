@@ -89,6 +89,9 @@ func TestMCPNeedsAPerson(t *testing.T) {
 			req.Name = n
 			rep, err := r.do(req)
 			refusedFor(t, err, "only after a yes at a console; run `hyperbutler sandbox ")
+			if req.Op == OpApplyReview && !strings.Contains(err.Error(), "sandbox apply "+n+" --review "+id+" --all`") {
+				t.Error(err)
+			}
 			if !rep.Confirm || rep.About == nil || !rep.About.MCP || req.Op != OpCommits && rep.Review != id {
 				t.Errorf("%s: %+v", req.Op, rep)
 			}
