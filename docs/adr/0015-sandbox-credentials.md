@@ -622,7 +622,7 @@ way. So G1, G3 and G4 are run once more in a real session when the code exists.
 
 **A dry run without keys, 2026-12-24.** A small server took the provider's place: it asks for one
 shell command that fixes `calc.py`, then says it is done. So this shows how the tools behave, and
-**nothing about the gate itself**: no model answered, and every row above is still to be run. The
+**nothing about the gate itself**: no model answered. The runs with a key are below. The
 network, the image and the versions were those of the gate, on Docker Engine 29.10.2.
 
 | # | Result |
@@ -644,7 +644,7 @@ Not tried: G6, G7, G8 and G10. What follows from it:
   the command. This ADR passes all three as they are, which is what Anthropic asks for
   (<https://code.claude.com/docs/en/auto-mode-classifier-billing>). From 2027-02-16, an endpoint that does
   not would leave auto mode asking or refusing. So G4 is run in both modes with the real key, and
-  `/status` has to show the "Auto mode server" row as `Enabled`.
+  `/status` has to show the "Auto mode server" row as `Enabled` (it did, below).
 - `HEAD /api/hello` comes at each start of Claude Code. A 404 does no harm, and the docs say so
   (<https://code.claude.com/docs/en/llm-gateway-protocol>). It is not counted as a refusal in the
   record.
@@ -654,6 +654,30 @@ Not tried: G6, G7, G8 and G10. What follows from it:
   replaced.
 - **Gemini answers a bad key with 400**, `INVALID_ARGUMENT` and the reason `API_KEY_INVALID`, not with
   401. The text for a refused credential has to cover that too.
+
+**The gate for Claude Code 2.1.355, 2026-12-24**, with a real key and `claude-haiku-5-5`, on Docker
+Engine 29.10.2. **`anthropic` has passed.** Codex and Gemini CLI wait for keys, so the gate as a
+whole is still open.
+
+| # | Result |
+|---|---|
+| G0 | Passed for `anthropic`: the direct way failed, and the request with `Bearer wrong` got 200 in 0.5 s, so the added key was used. `GET /v1/models` works |
+| G3 | Passed: `calc.py` fixed, the tests pass, nothing else changed, code 0 |
+| G4, manual mode | Passed: the prompt without a sign-in, then the task. The questions were those of the dry run |
+| G4, auto mode | Passed: "Allowed by auto mode", no notice about the gateway, and `/status` shows "Auto mode server: Enabled" |
+| G9 | Passed in the dry run; it needs no model |
+
+- The three runs of the task made 12 model requests together, each with 5 to 63 KB of request. The
+  default of 1000 is far away.
+- Nothing asked for a path outside the list but `HEAD /api/hello`. Without `x-app`, everything worked, so
+  it stays off the list.
+- The key was in no file of the agents' home folders, in none of the containers' settings and not in
+  the proxy's log.
+- As a guest might try: a made-up `anthropic-workspace-id` and an `x-api-key` of its own changed
+  nothing, and files, batches and the organization's paths got 404.
+- The provider's answers carry `anthropic-organization-id` and `anthropic-workspace-id`. nginx passed
+  them on; the endpoint must not, as decided above.
+- G10 was not run.
 
 What is known before the runs, from source and docs:
 
