@@ -186,7 +186,11 @@ func New(cfg Config, log *slog.Logger) (*Stack, error) {
 		cancel()
 		return nil, err
 	}
-	if err := n.startDNS(); err != nil {
+	err = n.startDNS()
+	if err == nil {
+		err = n.startServices()
+	}
+	if err != nil {
 		n.Close()
 		return nil, err
 	}
@@ -838,6 +842,18 @@ func (n *Stack) startDNS() error {
 	n.wg.Add(2)
 	go func() { defer n.wg.Done(); n.serveDNSUDP(uc) }()
 	go func() { defer n.wg.Done(); n.serveDNSTCP(tl) }()
+	return nil
+}
+
+func (n *Stack) startServices() error {
+	for _, v := range n.cfg.Services {
+		l, err := gonet.ListenTCP(n.s, tcpip.FullAddress{NIC: nicID, Addr: tcpipAddr(n.cfg.Gateway()), Port: v.Port}, ipv4.ProtocolNumber)
+		if err != nil {
+			return fmt.Errorf("netstack: gateway port %d: %w", v.Port, err)
+		}
+		context.AfterFunc(n.ctx, func() { _ = l.Close() })
+		n.wg.Go(func() { v.Serve(n.ctx, l) })
+	}
 	return nil
 }
 

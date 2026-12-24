@@ -1,6 +1,6 @@
 # 0015. Credentials that never enter the sandbox
 
-- Status: proposed
+- Status: accepted on 2026-12-24 for `anthropic`; `openai` and `gemini` wait for their runs of the gate
 - Date: 2026-12-22
 - Requirements: REQ-SBX-017 (ADR 0014), REQ-SBX-018 to REQ-SBX-025 (below), REQ-SBX-012,
   REQ-SBX-015, REQ-UX-005
@@ -115,7 +115,10 @@ own limits.
 `--env` stays for tools and providers this does not cover. TLS interception stays the
 alternative for git and private registries, and for the whole feature if the gate fails.
 
-**No code is written before the gate below has passed.**
+**No code is written before the gate below has passed.** It passed for Claude Code on 2026-12-24, and
+the maintainer decided to start with that provider alone. The others are added to the same structure
+once their runs have passed; until then `credential add` refuses them. The scan for `background` is
+for `openai` only, so it comes with that provider.
 
 ### Commands
 
@@ -132,8 +135,9 @@ hyperbutler sandbox start [--credential NAME | --no-credential] [--credential-re
   and stay in the shell's history. In a console it asks without echo. Otherwise it reads one line
   from standard input. It makes no request to test the key. Ctrl+C at the prompt first restores
   the console's mode, or that window would not show typing any more.
-- **The key is checked before it is stored**: 20 to 512 printable ASCII characters without spaces.
-  Then no later error about a bad header can quote it. The placeholder itself is refused.
+- **The key is checked before it is stored**: 20 to 512 printable ASCII characters without spaces
+  or `*`. Then no later error about a bad header can quote it, and the `*` that replace it in an
+  answer can never make a new one. The placeholder itself is refused.
 - **`--workspace`** is for an Anthropic key that belongs to the whole organization. Such a key
   needs a workspace with each request (<https://platform.claude.com/docs/en/manage-claude/api-keys>).
   The endpoint adds the stored one. Without the flag it adds none.
@@ -839,8 +843,8 @@ Accepted from the start:
 
 ### Open questions
 
-1. Is one provider enough to start, if only one of Codex and Claude Code passes? And is `anthropic`
-   worth it for `claude -p` alone, if only the first start by a person fails?
+1. Is one provider enough to start, if only one of Codex and Claude Code passes? **Yes**, the
+   maintainer decided on 2026-12-24: `anthropic` first. Its first start by a person works too.
 2. Custom hosts, for company gateways and regional OpenAI hosts: a second step with a warning, or
    never?
 3. The default of 1000 requests, also for a person's own session, and the limits table, after the

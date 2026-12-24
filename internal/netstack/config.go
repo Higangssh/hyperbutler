@@ -1,6 +1,7 @@
 package netstack
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -77,10 +78,23 @@ type Config struct {
 	// means none, as for the Docker VM. It must be a nil interface then, not a typed nil.
 	Egress Egress
 
+	// Services are the host's own servers for this guest, on the gateway (ADR 0015).
+	Services []Service
+
 	// LinkCRC is the per-frame CRC-32C of an offload-mode guest link (ADR 0006,
 	// "Integrity"). The guest must be told the same (hyperbutler.netcrc, see
 	// CRCMode.KernelArg); a guest that expects another link version refuses the link.
 	LinkCRC CRCMode
+}
+
+// Service is a server that the guest reaches on a TCP port of the gateway, and nobody else does:
+// it listens inside the stack. Its connections do not pass Policy, Egress, MaxTCPConns or the flow
+// log, so it brings limits and a record of its own.
+type Service struct {
+	Port uint16
+	// Serve answers l's connections until ctx ends. The stack then closes l, and its Close waits
+	// for Serve to return.
+	Serve func(ctx context.Context, l net.Listener)
 }
 
 // CRCMode selects the per-frame CRC of an offload-mode guest link.
@@ -239,6 +253,13 @@ func (c Config) Validate() error {
 			return fmt.Errorf("netstack: host forward %s is listed twice", h.Virtual)
 		}
 		seen[h.Virtual] = true
+	}
+	ports := map[uint16]bool{0: true, 53: true} // 53 is the stack's own DNS
+	for _, v := range c.Services {
+		if ports[v.Port] || v.Serve == nil {
+			return fmt.Errorf("netstack: the gateway cannot serve port %d, or has it already", v.Port)
+		}
+		ports[v.Port] = true
 	}
 	return nil
 }
