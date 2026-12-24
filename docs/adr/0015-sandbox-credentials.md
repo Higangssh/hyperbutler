@@ -447,7 +447,7 @@ Permanent ones also send `x-should-retry: false`, which Claude Code reads
 | WebSocket | 426 | `WebSocket is not supported here; use HTTP` |
 | credential removed | 403 | `the credential NAME was removed on the host; add it again with "hyperbutler sandbox credential add"` |
 | store not readable | 503 | `cannot read the credential NAME from Windows Credential Manager` |
-| provider answered 401 | 401 | `PROVIDER refused the credential NAME; replace it on the host with "hyperbutler sandbox credential add NAME --replace"` |
+| provider answered 401, or Gemini 400 with the reason `API_KEY_INVALID` | the same | `PROVIDER refused the credential NAME; replace it on the host with "hyperbutler sandbox credential add NAME --replace"` |
 | request limit | 403 | `this session has used its 1000 model requests; stop and start it on the host for more (--credential-requests)` |
 | background request | 400 | `"background" is not available through a sandbox credential: it would run on after the session` |
 | body that cannot be scanned | 400 | `the request is not a plain JSON object` |
@@ -586,7 +586,7 @@ a private address that is not loopback, as in a session. Each row adds or remove
 | G2 | Codex, built-in provider | the same, but only `openai_base_url = "http://10.213.7.2:8701/v1"` in the file and `CODEX_API_KEY` with the placeholder | common criteria; the log shows 426 and then `POST /v1/responses` |
 | G3 | Claude Code, unattended | `claude -p --dangerously-skip-permissions --model MODEL "TASK"` | common criteria |
 | G4 | Claude Code, first start by a person | `claude` with an empty home; then TASK. If it stops, again with a documented setting that gets past it | it gets to its prompt without a sign-in and does the task; note every question and the setting |
-| G5 | Gemini CLI | `~/.gemini/settings.json` with `security.auth.selectedType` set to `gemini-api-key`; `gemini --yolo -m MODEL -p "TASK"`; then once without the file | common criteria with the file; without it, note the result and the kind of sign-in it reports |
+| G5 | Gemini CLI | `~/.gemini/settings.json` with `security.auth.selectedType` set to `gemini-api-key`; `gemini --yolo --skip-trust -m MODEL -p "TASK"`; then once without the file | common criteria with the file; without it, note the result and the kind of sign-in it reports |
 | G6 | opencode | `opencode.jsonc` with `providers.openai.settings.baseURL`, and a rule that allows every tool; `opencode run "TASK"`; once with `transport` left out, once with `"http"`; then the same for `anthropic`, with `ANTHROPIC_API_KEY` set to the placeholder | common criteria |
 | G7 | aider | `aider --model openai/MODEL --yes-always --no-check-update --message "TASK"`, then `--model anthropic/MODEL` with `ANTHROPIC_API_KEY` set to the placeholder | common criteria |
 | G8 | Copilot CLI | `~/.copilot/providers.json` with an `openai` provider and its `baseUrl`, `COPILOT_OFFLINE=true` (<https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-byok-models>); `copilot --allow-all-tools -p "TASK"` | common criteria |
@@ -619,6 +619,41 @@ default of 1000.
 The results go into this ADR as a table with versions and date. One difference stays: in a session
 a refused name gets "no such name", and on Docker's internal network the lookup fails in another
 way. So G1, G3 and G4 are run once more in a real session when the code exists.
+
+**A dry run without keys, 2026-12-24.** A small server took the provider's place: it asks for one
+shell command that fixes `calc.py`, then says it is done. So this shows how the tools behave, and
+**nothing about the gate itself**: no model answered, and every row above is still to be run. The
+network, the image and the versions were those of the gate, on Docker Engine 29.10.2.
+
+| # | Result |
+|---|---|
+| G0 | The direct way failed (name not found). With a wrong key, nginx reached all three providers: 401 from OpenAI and Anthropic, 400 from Gemini. `/v1/files` and `/v1/batches` got 404, an upgrade 426 |
+| G1 | The task was done, code 0, 2 model requests. Plain HTTP to a private address is accepted. Codex ends 10 s after its last line; the reason was not looked for |
+| G2 | The task was done. One upgrade, answered with 426, then `POST /v1/responses` |
+| G3 | The task was done in 1 s, 2 model requests |
+| G4 | **It gets to its prompt without a sign-in**, with both of Anthropic's hosts refused. It asks for the colours, shows security notes, and asks whether to trust the folder, where the default is "No, exit". In manual mode the task was done, with one question before the command. In auto mode, which is on at first, see below |
+| G5 | The task was done with the file and `--skip-trust`; without `--skip-trust` it ends with code 55. Without the file: "Invalid auth method selected", code 41 |
+| G9 | All three printed the text and ended with code 1: Claude Code after 2 s and 1 request, Gemini CLI after 4 s and 1 request, Codex after 9 s and 6 requests. Codex does not read `x-should-retry` |
+
+Not tried: G6, G7, G8 and G10. What follows from it:
+
+- **Claude Code's auto mode needs the body and the answer unchanged.** It sends a field
+  `safeguards` with the `anthropic-beta` value `dangerous-tool-use-2026-09-03`, and looks for
+  `safeguard_results` in the answer. The stand-in sends none, so Claude Code showed a notice that
+  the gateway is not compatible, asked for the checks with requests of its own, and did not run
+  the command. This ADR passes all three as they are, which is what Anthropic asks for
+  (<https://code.claude.com/docs/en/auto-mode-classifier-billing>). From 2027-02-16, an endpoint that does
+  not would leave auto mode asking or refusing. So G4 is run in both modes with the real key, and
+  `/status` has to show the "Auto mode server" row as `Enabled`.
+- `HEAD /api/hello` comes at each start of Claude Code. A 404 does no harm, and the docs say so
+  (<https://code.claude.com/docs/en/llm-gateway-protocol>). It is not counted as a refusal in the
+  record.
+- Claude Code also sends `x-app`, which is not on the list. The runs with a key show whether
+  it is missed.
+- OpenAI's 401 quoted the wrong key as it was sent. This confirms that the body of a 401 has to be
+  replaced.
+- **Gemini answers a bad key with 400**, `INVALID_ARGUMENT` and the reason `API_KEY_INVALID`, not with
+  401. The text for a refused credential has to cover that too.
 
 What is known before the runs, from source and docs:
 
