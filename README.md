@@ -157,7 +157,9 @@ hyperbutler sandbox apply work --all               # only then do they reach C:\
   Playwright ([how](docs/sandbox.md#browsers)).
 - **It keeps going.** Ctrl+] leaves the terminal and the agent goes on; `sandbox attach` comes
   back. Coming after v0.4.0: `sandbox run --detach` hands over a task and returns, and you
-  review the result later ([how](docs/sandbox.md#handing-over-a-task)).
+  review the result later ([how](docs/sandbox.md#handing-over-a-task)). `--credential` lets Claude
+  Code work with an API key that the session never sees
+  ([how](docs/sandbox.md#an-api-key-that-stays-on-your-computer)).
 
 The session image is a separate download of about 270 MB, on first use.
 [docs/sandbox.md](docs/sandbox.md)

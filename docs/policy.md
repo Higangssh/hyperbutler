@@ -44,7 +44,7 @@ sets nothing of their own. Only HKLM is read; per-user policy is ignored.
 | `ProxyNoProxy` | string | yes | Proxy exceptions (`proxy.noProxy`), comma separated. |
 | `ImportWindowsCA` | DWORD 0/1 | yes | Trust the Windows root certificate store in dockerd (`ca.import`). |
 | `BlockImageLoad` | DWORD 0/1 | no | Refuse `docker load` and `docker import`. This also turns off copying images from Docker Desktop (`hyperbutler import`) and `docker buildx build --load` with a container builder, which use `docker load`. API clients that send a pull as an HTML form are refused, and so are API requests with more than 4 MiB of JSON. |
-| `DisableSandbox` | DWORD 0/1 | no | Refuse the `hyperbutler sandbox` commands. The broker service also refuses to start a sandbox session. One that already runs goes on until it stops, and a background task in it until its time limit, or without end if it has none (`--time-limit 0`). Signing out ends both. No new task starts in it. |
+| `DisableSandbox` | DWORD 0/1 | no | Refuse the `hyperbutler sandbox` commands. The broker service also refuses to start a sandbox session. One that already runs goes on until it stops, and a background task in it until its time limit, or without end if it has none (`--time-limit 0`). Signing out ends both. No new task starts in it. It also refuses `sandbox credential add`; `credential ls` and `credential rm` still work, so that a user can clean up. |
 | `DisableUpdateCheck` | DWORD 0/1 | yes | Do not check GitHub for new releases (`updateCheck`). |
 
 A list is written the way the ADMX writes it: a DWORD of the policy's name, `1`
@@ -116,6 +116,10 @@ in a session that already runs: hyperbutler.exe refuses that one. Every other po
 hyperbutler.exe, which runs as the user. `hyperbutler doctor` warns when the VM does not
 enforce, for example with an older broker service, which does not enforce
 `DisableSandbox` either.
+
+There is no policy for the API keys that a user stores for sandbox sessions
+([`--credential`](sandbox.md#an-api-key-that-stays-on-your-computer)): without them, the keys would go
+into the sessions. Their requests go through `ProxyHttps` and `ProxyNoProxy`.
 
 | Who | Effect of the policy |
 |---|---|

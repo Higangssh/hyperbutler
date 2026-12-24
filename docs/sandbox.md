@@ -60,6 +60,9 @@ that terminal and never appears on a command line:
 hyperbutler sandbox run --name work --env OPENAI_API_KEY C:\src\myapp codex
 ```
 
+The agent can read a key that it gets this way. For an Anthropic key there is a better way:
+[an API key that stays on your computer](#an-api-key-that-stays-on-your-computer).
+
 Ctrl+] leaves the terminal and the session goes on; what the agent runs keeps running. It
 tells you how to come back:
 
@@ -71,6 +74,66 @@ hyperbutler sandbox ls
 ```
 
 A terminal whose program has ended shows what it printed last and its exit code, once.
+
+## An API key that stays on your computer
+
+> **Not in v0.4.0.** This is on `main` for the next release. It is for Anthropic API keys, and was
+> tried with Claude Code. Use `--env` for other providers.
+
+Store the key once. hyperbutler asks for it without showing it:
+
+```powershell
+hyperbutler sandbox credential add work --provider anthropic
+hyperbutler sandbox run --name fix --credential work C:\src\myapp
+```
+
+In the session, start the agent as usual:
+
+```bash
+npm i -g @anthropic-ai/claude-code
+claude
+```
+
+The key never enters the session. In there, `ANTHROPIC_AUTH_TOKEN` has a placeholder and
+`ANTHROPIC_BASE_URL` leads to hyperbutler on your computer, which adds the key and passes the request
+on to `api.anthropic.com`. It serves only messages, token counts and the list of models. The session
+cannot reach that host in any other way, so a request with somebody else's key does not get there
+either. A tool that reads only `ANTHROPIC_API_KEY` needs `export ANTHROPIC_API_KEY=$ANTHROPIC_AUTH_TOKEN`
+first.
+
+- **Make a key only for this, in a workspace of its own with a spending limit**
+  ([Anthropic's limits](https://platform.claude.com/docs/en/api/rate-limits)). hyperbutler counts
+  requests, not money: a session may make 1000 model requests each time it starts.
+  `--credential-requests N` changes that, and `0` is no limit.
+- `--credential` also works with `run --detach`, and with `start` for a session that is stopped. A
+  session keeps its credential: `start` attaches it again and says so. `start --no-credential` leaves
+  it out.
+- It needs the network mode `dev` or `locked`. In `locked`, nothing else has to be allowed for it.
+- `hyperbutler sandbox credential ls` shows what is stored and which sessions use it, and never the
+  key. `credential rm work` works at once, also for a session that runs. `credential add work
+  --replace` stores another key under the name.
+- A key that belongs to the whole organization needs `--workspace ID`.
+- Requests go through your proxy: the one of a policy, else `proxy.https`, else `HTTPS_PROXY` where
+  you ran the command. Certificates are checked against those of Windows and `ca.extraFile`. A
+  company proxy that opens TLS sees the key, as it does for every program on the PC.
+- `sandbox record` shows how often the key was used and what was refused, and `sandbox blocked` shows
+  refused paths.
+
+The key is in Windows Credential Manager. Other programs that run as you can read it there, which is
+no worse than a key in a variable or a file. `hyperbutler uninstall` removes it, unless you give
+`--keep-data`. Over SSH there is no credential store, so use a desktop session.
+
+**What a hostile program in the session can still do:**
+
+- use the key while the session runs, up to the limits, and that can be spent within minutes. Stop a
+  session that is only waiting for you;
+- send your project to Anthropic, under your account. Every cloud agent does that;
+- send data out through Anthropic, in the `locked` mode too: a request can name a web address, an
+  image or an MCP server that Anthropic then calls. An organization can turn off web fetch, and
+  images and PDFs by URL, in its settings there.
+
+It cannot learn the key, use it after the session has ended, or use it for another host or another
+account.
 
 ## Handing over a task
 
@@ -104,7 +167,8 @@ program that asks a question gets an empty input and no terminal to ask on: use 
 non-interactive mode. A long prompt belongs in a file of the project, since a command takes at most
 64 KiB.
 
-**Secrets.** Pass a key with `--env NAME`, never in the command. hyperbutler stores the command and
+**Secrets.** Use `--credential` for an Anthropic key ([how](#an-api-key-that-stays-on-your-computer)).
+Pass any other one with `--env NAME`, never in the command. hyperbutler stores the command and
 the names of the variables with the task, but not their values. It removes from the command what
 looks like a secret, which is a net and not a guarantee. The output is stored as it was printed, in
 your private data folder, so a key that the agent prints is in it. `sandbox rm` deletes all of it.
@@ -205,6 +269,8 @@ make up the second part, but not the first.
 
 - In the `open` mode nothing is checked, so the record cannot say what the session reached.
 - A name in the list was let through. Whether a server answered, and what was sent, is not known.
+- For each `--credential` it has the requests by path and by kind of answer, the bytes, and what was
+  refused, while the task ran and since the session was started. It never has what was in a request.
 - If a terminal was open too, or an earlier task ran in the session, the traffic may be theirs.
   The record says so.
 - It does not list the commands that the agent ran: only the session could say that.
@@ -380,7 +446,7 @@ hyperbutler sandbox rm work       # disk and record gone
 A session without `--name` is deleted when you stop it, unless `run --detach` made it. Both that
 and `rm` refuse while there are changes nobody applied or a task runs; `--discard` overrides that.
 
-`hyperbutler uninstall` removes every session too; `--keep-data` keeps their disks and records.
+`hyperbutler uninstall` removes every session and stored credential too; `--keep-data` keeps them.
 Moving the data folder (`config set data`) is refused while a session's disk is in it.
 
 At most four sessions exist at once, stopped ones included, and the broker refuses a start
@@ -396,4 +462,5 @@ runs. Windows Terminal, for example, lets a program set the clipboard: be carefu
 after leaving a session you do not trust.
 
 Files you `--include`, variables you `--env` and everything in the project are the agent's to
-read, and with an open network, to send.
+read, and with an open network, to send. A key that you attach with `--credential` is not: the agent
+can use it while the session runs, and never sees it.

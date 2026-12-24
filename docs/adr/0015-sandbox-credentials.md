@@ -118,7 +118,8 @@ alternative for git and private registries, and for the whole feature if the gat
 **No code is written before the gate below has passed.** It passed for Claude Code on 2026-12-24, and
 the maintainer decided to start with that provider alone. The others are added to the same structure
 once their runs have passed; until then `credential add` refuses them. The scan for `background` is
-for `openai` only, so it comes with that provider.
+for `openai` only, so it comes with that provider. So do the variables, paths and tests of `openai` and
+`gemini` in this text.
 
 ### Commands
 
@@ -142,7 +143,9 @@ hyperbutler sandbox start [--credential NAME | --no-credential] [--credential-re
   needs a workspace with each request (<https://platform.claude.com/docs/en/manage-claude/api-keys>).
   The endpoint adds the stored one. Without the flag it adds none.
 - NAME is 1 to 32 lower-case letters, digits and `-`, because names in the credential store do not
-  tell upper case from lower case.
+  tell upper case from lower case. An error about a wrong name does not repeat it: it can be a key.
+- **`add NAME --replace`** needs no `--provider`, and keeps the workspace unless a new one is given. It
+  does not change the provider, because sessions may use the credential.
 - **`ls` shows name, provider, workspace, date and the sessions that use it.** Never the key, a
   part of it, its length or a hash.
 - **`rm` works at once.** The endpoint reads the key from the store for each request, so the next
@@ -269,6 +272,11 @@ The endpoint builds a new request. It does not copy the guest's and remove what 
   the connection headers of
   [RFC 9110, section 7.6.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1).
 - The names of dropped headers are counted, so a new one that a tool needs is found in the record.
+  Not counted are those that every HTTP client sends: `Accept-Encoding`, `Accept-Language`,
+  `Connection`, `Content-Length`, `Host`, `Keep-Alive` and `Sec-Fetch-Mode`.
+- Added while building: `anthropic-organization-id` from the guest is dropped too, and so is every
+  name with something else than letters, digits and hyphens, because some servers read
+  `anthropic_workspace_id` as `anthropic-workspace-id`.
 - **The body passes unchanged, and one field of it is read.** With `"background": true`, OpenAI
   answers at once and works on after the connection is gone, with a window of up to 8 hours
   (<https://developers.openai.com/api/docs/guides/background>). No time limit and no network cut
@@ -395,7 +403,8 @@ hyperbutler alone, and give it a limit there, and an end date where the provider
 - **The variables are those of the command that starts the VM.** It sends them with that request,
   and they are saved nowhere. The manager's own environment is not used, because it comes from
   whichever command started the manager.
-- A proxy's password is never printed, as today.
+- A proxy's password is never printed, as today. A proxy address that cannot be read stops the start:
+  the library would go around such a proxy, or make another host of it, without an error.
 - Certificates are checked against the Windows store, so a company's root works, and against
   `ca.extraFile`. There is no switch to skip the check.
 - **A company proxy that opens TLS sees the key**, as it does for every program on that PC.
@@ -448,7 +457,7 @@ Permanent ones also send `x-should-retry: false`, which Claude Code reads
 |---|---|---|
 | path or method not on the list | 404 | `POST /v1/files is not available through a sandbox credential` |
 | `Origin` or a wrong `Host` | 403 | `this endpoint does not serve web pages` |
-| WebSocket | 426 | `WebSocket is not supported here; use HTTP` |
+| WebSocket (any other `Upgrade` is only left out) | 426 | `WebSocket is not supported here; use HTTP` |
 | credential removed | 403 | `the credential NAME was removed on the host; add it again with "hyperbutler sandbox credential add"` |
 | store not readable | 503 | `cannot read the credential NAME from Windows Credential Manager` |
 | provider answered 401, or Gemini 400 with the reason `API_KEY_INVALID` | the same | `PROVIDER refused the credential NAME; replace it on the host with "hyperbutler sandbox credential add NAME --replace"` |
@@ -467,6 +476,7 @@ On the command line:
 | When | Text |
 |---|---|
 | `--egress open` | `--credential needs --egress dev or locked: in open, the agent could reach the provider with any key` |
+| start of a session whose credential was removed | `the credential NAME of this session is not stored any more; "hyperbutler sandbox credential add NAME" stores it again, and "hyperbutler sandbox start --no-credential SESSION" starts without it` |
 | unknown name | `no credential named NAME; "hyperbutler sandbox credential ls" shows them` |
 | two for one provider | `NAME and OTHER are both for PROVIDER; a session takes one` |
 | `--allow` or `sandbox allow` that covers the host | `HOST is reached only through the credential NAME in this session` |
@@ -714,7 +724,8 @@ another model. The docs therefore show the file with `gemini-api-key`.
   passes) and in a compressed body. The provider never gets a refused request whole.
 - A provider that reads a `POST` with an `Idempotency-Key` on a used connection and hangs up gets
   no second one.
-- A panic in each goroutine of the endpoint: the request ends, and another session's fake VM stays.
+- A panic in each goroutine of the endpoint: the request ends, and the process and the next request go
+  on.
 - The network is cut during an upload, before the headers and during a stream, with `-race`: all
   goroutines end within 5 s. A guest that hangs up ends the request upstream.
 - The request limit with 16 at once, in a session with only a terminal, and across two tasks with a
@@ -865,4 +876,4 @@ REQ-SBX-017 (ADR 0014) stays the core one: the key never enters the VM.
 | REQ-SBX-022 | The record shows the use of a credential, and never its content. | The record holds the name, provider, counts, bytes, refusals and dropped header names; no body, header value, query or any part of the key is in the record, the log or an error (unit tests with an echoing provider and failing proxies). | P1 |
 | REQ-SBX-023 | Answers stream unchanged. | Without the key in it, an answer's body is byte-identical, and each event reaches the guest before the provider sends the next one (unit test); G1, G3 and G4 pass in a real session (VM test, by hand). | P1 |
 | REQ-SBX-024 | An older version does not weaken a session. | A manager without this feature refuses to start a session with a credential, and a new command refuses to use such a manager for one (unit tests against the older record and protocol checks). | P1 |
-| REQ-SBX-025 | A fault in the endpoint stays in its request. | A panic in any goroutine of the endpoint ends that request only; the manager and the user's other sessions go on, and the record counts it (unit test with a second fake VM). | P1 |
+| REQ-SBX-025 | A fault in the endpoint stays in its request. | A panic in any goroutine of the endpoint ends that request only; the manager and the user's other sessions go on, and the record counts it (unit test: the process and the endpoint's next request go on). | P1 |
