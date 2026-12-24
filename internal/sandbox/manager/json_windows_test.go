@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Higangssh/hyperbutler/internal/sandbox/review"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
@@ -157,6 +158,17 @@ func TestNeedsANewerManager(t *testing.T) {
 	c.protocol = 3
 	if _, err := c.Do(&Request{Op: OpRun, Needs: NeedsCredentials}, nil); err == nil || !strings.Contains(err.Error(), "does not know credentials") {
 		t.Errorf("%v", err)
+	}
+	// Such a manager would take an MCP client's request for the user's own (REQ-SBX-016). Nothing
+	// reads the other end, so a request that is sent makes this time out.
+	_ = mine.SetDeadline(time.Now().Add(5 * time.Second))
+	for _, p := range []int{0, 1, 4} {
+		c.protocol = p
+		for _, op := range clientOps {
+			if _, err := c.Do(&Request{Op: op, MCP: &Caller{Server: serverA}}, nil); err == nil || !strings.Contains(err.Error(), "does not know") {
+				t.Errorf("protocol %d, %s: %v", p, op, err)
+			}
+		}
 	}
 	c.protocol = 0
 	if _, err := c.Do(&Request{Op: OpApplyReview, Needs: 2}, nil); err == nil || !strings.Contains(err.Error(), "does not know this command") {

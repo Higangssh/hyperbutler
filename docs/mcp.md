@@ -8,9 +8,12 @@ read the engine's state and, if you allow it, start and stop things (REQ-UX-012,
 - The client starts `hyperbutler.exe mcp` and ends it by closing its stdin. Nothing stays
   resident: the server exits within a few seconds of its client, even in the middle of a
   tool call. The exception is work handed to an [agent sandbox](#handing-work-to-an-agent-sandbox),
-  which outlives its client: it ends by itself, at its time limit, or when you stop it.
+  which outlives its client: it ends by itself, at its time limit, or when you stop it. The
+  sandbox manager, a process of yours, stays with it, and ends a few minutes after the last
+  session has stopped.
 - It talks only to the engine's Docker API pipe (`\\.\pipe\docker_engine_hyperbutler`, or
-  the one `config set pipe` chose) and the installation's files. It opens no network port
+  the one `config set pipe` chose) and the installation's files, and with `--allow-sandbox` to
+  the pipe of the sandbox manager, which it starts if there is none. It opens no network port
   and makes no request of its own: the `status` tool does not make the daily update check
   that `hyperbutler status` makes (REQ-UX-022), and neither does `diagnose`. `pull` asks
   dockerd to pull from Docker Hub (or a registry you allow), as `docker pull` does.
@@ -25,7 +28,7 @@ read the engine's state and, if you allow it, start and stop things (REQ-UX-012,
 - Everything it returns goes through the same redaction as `hyperbutler diagnose`
   (`internal/redact`) and is bounded in size.
 
-It is built on the official Go SDK, `github.com/modelcontextprotocol/go-sdk` v1.8.0
+It is built on the official Go SDK, `github.com/modelcontextprotocol/go-sdk` v1.9.0
 (Apache-2.0, with MIT for older contributions), and speaks MCP 2026-07-28; older protocol
 versions a client asks for (back to 2024-11-05) are negotiated by the SDK.
 
@@ -124,7 +127,7 @@ cannot.
 | `--sandbox-allow=HOST[,HOST]` | what these sessions may reach, as `sandbox run --allow` takes it. Without it, nothing |
 | `--sandbox-egress=dev` | also the usual development hosts ([the list](sandbox.md#the-network)). The default is `locked` |
 | `--sandbox-env=NAME[,NAME]` | variables that a command may get. The client sends the name, and the value comes from the environment of `hyperbutler mcp` |
-| `--sandbox-credential=NAME[,NAME]` | [stored API keys](sandbox.md#an-api-key-that-stays-on-your-computer) that every one of these sessions uses, for an agent in it. All sessions that one `hyperbutler mcp` makes share one limit of 1000 model requests. Restarting the client begins a new count |
+| `--sandbox-credential=NAME[,NAME]` | [stored API keys](sandbox.md#an-api-key-that-stays-on-your-computer) that every one of these sessions uses, for an agent in it. All sessions that one `hyperbutler mcp` makes share one limit of 1000 model requests. Restarting the client begins a new count, and a session that you stop and start again yourself gets 1000 of its own |
 
 **Before you add a host, or `dev`:** a client can be tricked by text that it reads. It can then send
 the listed folder, or anything it puts into a command, to any of these hosts that takes uploads.
@@ -153,7 +156,8 @@ What the client cannot do:
 - **Choose the network.** No tool has an argument for it, and one that a tool does not know is
   refused.
 - **See your own sessions.** It sees those that an MCP client made from a folder that is on the list
-  now. It can have two of the four sessions, and only you remove one.
+  now. All MCP clients together can have two of the four
+  sessions, and only you remove one. One whose folder was moved or is not listed any more counts too.
 - **Apply.** There is no tool for `apply`, `commits`, `allow`, `start` or `rm`, and no flag that adds
   one. Its `sandbox_changes` is no review, so it does not change what your `apply` writes.
 - **See more of the folder than the session got.** If a file changed on this computer since the copy,

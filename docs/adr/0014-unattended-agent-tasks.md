@@ -639,7 +639,8 @@ hyperbutler mcp --allow-write --allow-sandbox=DIR[,DIR] [--sandbox-allow=HOST[,H
   question either.
 - A folder is taken only by the name that the user listed. Another path is refused before anything
   opens it: opening `\\server\share` makes Windows sign in to that server. The listed folder is then
-  opened, and its real path and file ID go into the record. Each later request compares them with
+  opened, by the user's spelling of it, and its real path and file ID go into the record. Each later
+  request compares them with
   what is there now.
 - `sandbox_changes` shows a file of this computer only if it is still what the session got. A session
   can make a file with the name of a secret that was left out of the copy, and the diff would show
@@ -650,6 +651,8 @@ hyperbutler mcp --allow-write --allow-sandbox=DIR[,DIR] [--sandbox-allow=HOST[,H
 - The shared count of model requests is kept in the manager, which can end when no session runs. It
   then refuses a new session to a server of which it still has one, until the user removes that or
   restarts the client. So a client cannot get a new count by letting a session run into its limit.
+  A session that the user stops and starts again has a count of its own, as any session has at each
+  start: no client can do that.
 - `sandbox_task` without a session lists the client's sessions. A client that was restarted, or whose
   `sandbox_run` took too long, finds them this way.
 

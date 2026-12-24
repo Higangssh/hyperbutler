@@ -46,10 +46,13 @@ func (m *Manager) admit(req *Request) error {
 	case req.Op == OpTaskRun:
 		// By its name first: to open any path that a client names would be a way to have this
 		// computer sign in to a server of the client's choice (\\server\share).
-		if !slices.ContainsFunc(req.MCP.Folders, func(f string) bool { return strings.EqualFold(filepath.Clean(f), filepath.Clean(req.Dir)) }) {
+		i := slices.IndexFunc(req.MCP.Folders, func(f string) bool { return strings.EqualFold(filepath.Clean(f), filepath.Clean(req.Dir)) })
+		if i < 0 {
 			return errors.New("that folder is not one of those that the user listed with --allow-sandbox; name it as it is listed")
 		}
-		at, id, err := openFolder(req.Dir)
+		// The user's spelling, not the client's: EqualFold takes a few names for one that Windows
+		// does not.
+		at, id, err := openFolder(req.MCP.Folders[i])
 		if err != nil {
 			return fmt.Errorf("open the folder: %w", err)
 		}

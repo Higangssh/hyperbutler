@@ -3,8 +3,10 @@
 package manager
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -229,6 +231,11 @@ func TestMCPRefused(t *testing.T) {
 	r.write("sub/x.txt", "x")
 	link := filepath.Join(t.TempDir(), "link")
 	junction(t, link, t.TempDir())
+	odd := `\\?\` + filepath.Join(t.TempDir(), "odd.") // without the prefix it is "odd", another folder
+	if err := os.Mkdir(odd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(odd) }()
 	for name, tc := range map[string]struct {
 		req   Request
 		words string
@@ -243,9 +250,10 @@ func TestMCPRefused(t *testing.T) {
 		"above":        {Request{Dir: filepath.Dir(r.project)}, "not one of those"},
 		"a dotted one": {Request{Dir: r.project + `\..`}, "not one of those"},
 		// Not opened: Windows would sign in to that server.
-		"a share":    {Request{Dir: `\\127.0.0.1\share`}, "not one of those"},
-		"a junction": {Request{Dir: link}, "not one of those"},
-		"a file":     {Request{Dir: filepath.Join(r.project, "a.txt"), MCP: &Caller{Server: serverA, Folders: []string{filepath.Join(r.project, "a.txt")}}}, "not a folder"},
+		"a share":     {Request{Dir: `\\127.0.0.1\share`}, "not one of those"},
+		"a junction":  {Request{Dir: link}, "not one of those"},
+		"no own name": {Request{Dir: odd, MCP: &Caller{Server: serverA, Folders: []string{odd}}}, "by its own name"},
+		"a file":      {Request{Dir: filepath.Join(r.project, "a.txt"), MCP: &Caller{Server: serverA, Folders: []string{filepath.Join(r.project, "a.txt")}}}, "not a folder"},
 	} {
 		if _, err := r.handOver(tc.req); err == nil || !strings.Contains(err.Error(), tc.words) {
 			t.Errorf("%s: %v", name, err)
@@ -253,6 +261,87 @@ func TestMCPRefused(t *testing.T) {
 	}
 	if r.read("a.txt") != "one\ntwo\n" || len(r.must(Request{Op: OpList}).Sessions) != 1 {
 		t.Error("something happened")
+	}
+}
+
+// TestMCPTakesTheListedFolder: Go folds more letters than Windows does. The Kelvin sign is a k to
+// one and not to the other, so the folder that is opened is the listed one.
+func TestMCPTakesTheListedFolder(t *testing.T) {
+	r := newRig(t)
+	top := t.TempDir()
+	mine, other := filepath.Join(top, "work"), filepath.Join(top, "wor\u212a")
+	for _, d := range []string{mine, other} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(other, "private.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := r.handOver(Request{Dir: other, MCP: &Caller{Server: serverA, Folders: []string{mine}}})
+	if err != nil {
+		return // refused is as good
+	}
+	s, err := r.m.find(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(s.rec.Dir) != "work" {
+		t.Errorf("took %+q", s.rec.Dir)
+	}
+	if _, err := os.Stat(filepath.Join(r.vm(n).dir, "private.txt")); err == nil {
+		t.Error("the session has a file of another folder")
+	}
+}
+
+// TestMCPOverThePipe: Serve answers a diff and a terminal without Handle, so it asks who the caller
+// is on its own.
+func TestMCPOverThePipe(t *testing.T) {
+	r := newRig(t)
+	own := r.run("own")
+	n := r.handed(Request{})
+	for _, name := range []string{own, n} {
+		r.guest(name, "a.txt", "changed\n")
+	}
+	ask := func(req Request) Reply {
+		t.Helper()
+		a, b := net.Pipe()
+		done := make(chan struct{})
+		go func() { r.m.Serve(context.Background(), b); close(done) }()
+		defer func() { _ = a.Close(); <-done }()
+		_ = a.SetDeadline(time.Now().Add(20 * time.Second))
+		enc, dec := json.NewEncoder(a), json.NewDecoder(a)
+		var rep Reply
+		if err := enc.Encode(req); err != nil {
+			t.Fatal(err)
+		}
+		if err := dec.Decode(&rep); err != nil {
+			t.Fatal(err)
+		}
+		if req.Op == OpDiff && rep.Error == "" {
+			// What a person's diff says once it is printed. The answer does not matter.
+			if enc.Encode(Request{Op: OpPrinted, Name: req.Name, Console: true, Review: strings.Repeat("0", 64)}) == nil {
+				var said Reply
+				_ = dec.Decode(&said)
+			}
+		}
+		return rep
+	}
+	if rep := ask(Request{Op: OpDiff, Name: own, MCP: r.caller(serverA)}); !strings.Contains(rep.Error, ErrNoSession.Error()) || len(rep.Items) != 0 {
+		t.Errorf("the user's session: %+v", rep)
+	}
+	if rep := ask(Request{Op: OpDiff, Name: n, MCP: r.caller(serverA)}); rep.Error != "" || rep.Review != "" || len(rep.Items) != 1 {
+		t.Errorf("its own session: %+v", rep)
+	}
+	s, err := r.m.find(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.toApply(&Request{Op: OpApply, Name: n, All: true}); err == nil {
+		t.Error("a client's diff became the review that an apply writes")
+	}
+	if rep := ask(Request{Op: OpTerm, Name: n, MCP: r.caller(serverA)}); !strings.Contains(rep.Error, "an MCP client may not ask for") {
+		t.Errorf("a terminal: %+v", rep)
 	}
 }
 
