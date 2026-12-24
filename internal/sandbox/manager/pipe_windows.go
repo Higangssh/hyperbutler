@@ -232,9 +232,12 @@ func (c *Client) keptBy(all []Info) {
 
 // tooOld is the error for a request that this manager does not know, or whose reply would not
 // have what the client needs.
-func (c *Client) tooOld(op Op) error {
+func (c *Client) tooOld(op Op, needs int) error {
 	what := "does not know this command"
-	if op.needs() <= c.protocol {
+	switch {
+	case needs >= NeedsCredentials:
+		what = "does not know credentials"
+	case op.needs() <= c.protocol:
 		what = "cannot answer this command with --json, only without it"
 	}
 	if len(c.busy) == 0 {
@@ -290,7 +293,7 @@ func (c *Client) Close() error { return c.c.Close() }
 // Do sends req and returns its reply, telling progress what the manager says meanwhile.
 func (c *Client) Do(req *Request, progress func(string)) (Reply, error) {
 	if max(req.Op.needs(), req.Needs) > c.protocol {
-		return Reply{}, c.tooOld(req.Op)
+		return Reply{}, c.tooOld(req.Op, req.Needs)
 	}
 	j, err := json.Marshal(req)
 	if err != nil {

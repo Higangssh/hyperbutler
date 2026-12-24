@@ -44,6 +44,12 @@ func (e Entry) String() string {
 	return e.Name
 }
 
+// Covers reports whether e can lead to host or to a name below it, on any port. host is in the form
+// that Entry.Name has.
+func (e Entry) Covers(host string) bool {
+	return e.Name == host || strings.HasSuffix(e.Name, "."+host) || e.Wildcard && strings.HasSuffix(host, "."+e.Name)
+}
+
 func (e Entry) validate() error {
 	if canon, ok := canonName(e.Name); !ok || canon != e.Name {
 		return fmt.Errorf("egress: entry name %s is not a lower-case DNS name without a trailing dot", quoted(e.Name))

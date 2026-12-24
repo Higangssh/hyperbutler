@@ -81,8 +81,12 @@ const (
 // refuses a request that it does not know, and ignores a field that it does not know. The
 // manager of v0.4 gives none, which reads as 0. 1 added the tasks and the review IDs, 2 what
 // `--json` prints: About, Removed, Commit, Log, LogMore, Allow, and Named and Reason of an
-// Outcome. 3 added OpTaskRecord.
-const Protocol = 3
+// Outcome. 3 added OpTaskRecord, 4 the credentials (NeedsCredentials).
+const Protocol = 4
+
+// NeedsCredentials is Request.Needs of a request with a credential: an older manager would ignore
+// it, and start the session with the provider's host open.
+const NeedsCredentials = 4
 
 // needs is the lowest protocol of a manager that knows the request.
 func (op Op) needs() int {
@@ -116,6 +120,19 @@ type Request struct {
 	// LargeOK copies a project over the size limits.
 	LargeOK bool `json:"largeOK,omitempty"`
 
+	// OpRun, OpTaskRun and OpStart (ADR 0015).
+	// Credentials are the names of stored ones. Without them, OpStart attaches those that the
+	// session had, unless NoCredentials is set.
+	Credentials   []string `json:"credentials,omitempty"`
+	NoCredentials bool     `json:"noCredentials,omitempty"`
+	// CredentialRequests limits the model requests until the VM ends, 0 for no limit. nil is the
+	// number that the session had, or the default.
+	CredentialRequests *int64 `json:"credentialRequests,omitempty"`
+	// Proxy and NoProxy are what a credential's requests go through, as the command that starts
+	// the VM finds it. They can have a password, and are saved nowhere.
+	Proxy   string `json:"proxy,omitempty"`
+	NoProxy string `json:"noProxy,omitempty"`
+
 	// OpStop and OpRemove: end it even though it has changes nobody applied.
 	Discard bool `json:"discard,omitempty"`
 
@@ -137,7 +154,8 @@ type Request struct {
 	// OpCommits.
 	Branch string `json:"branch,omitempty"`
 
-	// OpTerm. OpTaskRun and OpTaskStart take Argv and Env (NAME=value) too.
+	// OpTerm. OpTaskRun and OpTaskStart take Argv and Env (NAME=value) too. OpRun only checks them
+	// against its Credentials: the OpTerm that follows it would refuse them.
 	Attach string   `json:"attach,omitempty"`
 	Argv   []string `json:"argv,omitempty"`
 	Env    []string `json:"env,omitempty"`
@@ -225,6 +243,8 @@ type Info struct {
 	Mode     string    `json:"mode"`
 	MemoryMB int       `json:"memoryMB"`
 	Created  time.Time `json:"created"`
+	// Credentials are the names of those that the session has, or had when it last ran.
+	Credentials []string `json:"credentials,omitempty"`
 	// Task is the session's newest task.
 	Task *task.Record `json:"task,omitempty"`
 }

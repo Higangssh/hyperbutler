@@ -154,6 +154,10 @@ func TestNeedsANewerManager(t *testing.T) {
 			t.Errorf("%s: %v", req.Op, err)
 		}
 	}
+	c.protocol = 3
+	if _, err := c.Do(&Request{Op: OpRun, Needs: NeedsCredentials}, nil); err == nil || !strings.Contains(err.Error(), "does not know credentials") {
+		t.Errorf("%v", err)
+	}
 	c.protocol = 0
 	if _, err := c.Do(&Request{Op: OpApplyReview, Needs: 2}, nil); err == nil || !strings.Contains(err.Error(), "does not know this command") {
 		t.Errorf("%v", err)

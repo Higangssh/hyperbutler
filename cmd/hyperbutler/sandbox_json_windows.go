@@ -50,7 +50,7 @@ func printJSON(stdout io.Writer, doc any, code int) (int, error) {
 }
 
 func sessionJSON(s *manager.Info) schema.SandboxSession {
-	out := schema.SandboxSession{Name: s.Name, Dir: s.Dir, Running: s.Running, Kept: s.Kept, Mode: s.Mode, MemoryMB: s.MemoryMB, Created: s.Created}
+	out := schema.SandboxSession{Name: s.Name, Dir: s.Dir, Running: s.Running, Kept: s.Kept, Mode: s.Mode, MemoryMB: s.MemoryMB, Created: s.Created, Credentials: append([]string{}, s.Credentials...)}
 	if s.Task != nil {
 		t := taskJSON(s.Task)
 		out.Task = &t

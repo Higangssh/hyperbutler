@@ -9,6 +9,8 @@ import (
 	"io"
 	"regexp"
 	"time"
+
+	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 )
 
 const (
@@ -22,6 +24,7 @@ const (
 	maxNames        = 1024 // in one of the network's lists; a policy keeps 512
 	maxName         = 2048 // of one name, escaped
 	maxPath         = 32 << 10
+	maxCredentials  = 16 // one for each provider at most
 )
 
 // Facts is what a task's Record leaves out of a list of tasks: what the session reached while the
@@ -42,6 +45,8 @@ type Facts struct {
 	Others bool `json:"others"`
 	// Network is nil in the open mode, which checks nothing, and when nobody knows.
 	Network *Network `json:"network,omitempty"`
+	// Credentials are those of the session (ADR 0015), empty if it has none.
+	Credentials []CredentialUse `json:"credentials,omitempty"`
 
 	Allows  []AllowEvent `json:"allows,omitempty"`
 	Applies []ApplyEvent `json:"applies,omitempty"`
@@ -54,6 +59,13 @@ type Facts struct {
 	Changed *Changed `json:"changed,omitempty"`
 
 	events int // the encoded size of the events
+}
+
+// CredentialUse is what the session did with one credential: while the task ran, and since its VM
+// started.
+type CredentialUse struct {
+	Task    cred.Use `json:"task"`
+	Session cred.Use `json:"session"`
 }
 
 // Network is what a dev or locked session asked for while the task ran.
@@ -256,6 +268,14 @@ func (f *Facts) check() error {
 					return errors.New("a name without a count or a time")
 				}
 			}
+		}
+	}
+	if len(f.Credentials) > maxCredentials {
+		return fmt.Errorf("%d credentials", len(f.Credentials))
+	}
+	for _, c := range f.Credentials {
+		if err := errors.Join(c.Task.Check(), c.Session.Check()); err != nil {
+			return err
 		}
 	}
 	for _, e := range f.Allows {

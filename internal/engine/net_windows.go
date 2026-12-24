@@ -69,6 +69,8 @@ type NetConfig struct {
 	OnPublished func([]uint16)
 	// Egress, if set, narrows what the guest may reach (a sandbox session, ADR 0009).
 	Egress netstack.Egress
+	// Services are the host's own servers on the guest's gateway (ADR 0015).
+	Services []netstack.Service
 	// NoDiag leaves the network out of the debug endpoint: a session's process has none.
 	NoDiag bool
 	// Debug logs denied guest connections.
@@ -127,7 +129,7 @@ func setupNet(nc NetConfig, log *slog.Logger) (g *guestNet, spec *vmtemplate.Net
 	if !subnet.IsValid() {
 		subnet = netstack.DefaultSubnet
 	}
-	cfg := netstack.Config{Subnet: subnet, MTU: nc.MTU, HostForwards: nc.HostForwards, HostGateway: nc.HostGateway, LinkCRC: nc.CRC, Egress: nc.Egress}
+	cfg := netstack.Config{Subnet: subnet, MTU: nc.MTU, HostForwards: nc.HostForwards, HostGateway: nc.HostGateway, LinkCRC: nc.CRC, Egress: nc.Egress, Services: nc.Services}
 	nlog := log
 	if !nc.Debug {
 		nlog = slog.New(levelFilter{h: log.Handler(), min: slog.LevelWarn})

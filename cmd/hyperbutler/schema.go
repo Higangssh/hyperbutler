@@ -96,18 +96,19 @@ type UninstallJSON struct {
 
 // Kinds of UninstallItem.
 const (
-	uninstallEngine  = "engine"         // the running engine process, stopped first
-	uninstallVM      = "vm"             // an HCS compute system of this installation
-	uninstallACL     = "acl"            // a VM account's access entry on a disk file
-	uninstallContext = "docker-context" // the "hyperbutler" docker context
-	uninstallPlugins = "docker-plugins" // the bundled cli-plugins entry in the docker CLI's config.json
-	uninstallTask    = "scheduled-task" // the autostart task in Task Scheduler (REQ-UX-015)
-	uninstallFile    = "file"
-	uninstallDir     = "dir" // removed only when empty
+	uninstallEngine     = "engine"         // the running engine process, stopped first
+	uninstallVM         = "vm"             // an HCS compute system of this installation
+	uninstallACL        = "acl"            // a VM account's access entry on a disk file
+	uninstallContext    = "docker-context" // the "hyperbutler" docker context
+	uninstallPlugins    = "docker-plugins" // the bundled cli-plugins entry in the docker CLI's config.json
+	uninstallTask       = "scheduled-task" // the autostart task in Task Scheduler (REQ-UX-015)
+	uninstallCredential = "credential"     // an API key of `sandbox credential add` in Windows Credential Manager (REQ-SBX-021)
+	uninstallFile       = "file"
+	uninstallDir        = "dir" // removed only when empty
 )
 
 // uninstallKinds are every Kind, in the order docs/research/settings.md lists them.
-var uninstallKinds = []string{uninstallEngine, uninstallVM, uninstallACL, uninstallContext, uninstallPlugins, uninstallTask, uninstallFile, uninstallDir}
+var uninstallKinds = []string{uninstallEngine, uninstallVM, uninstallACL, uninstallContext, uninstallPlugins, uninstallTask, uninstallCredential, uninstallFile, uninstallDir}
 
 // UninstallItem is one thing hyperbutler created. Kind is one of uninstallKinds; Path
 // is the file, directory, compute system id, context name or plugin directory.

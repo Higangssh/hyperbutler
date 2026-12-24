@@ -236,11 +236,59 @@ type RecordSeen struct {
 	Others bool `json:"others"`
 	// Network is absent, and not empty, in the open mode and if nobody knows.
 	Network *RecordNetwork `json:"network,omitempty"`
+	// Credentials are those of the session, with what it did with them.
+	Credentials []RecordCredential `json:"credentials"`
 	// What the user did from the task's start to the next task's. EventsUnlisted had no room.
 	Allows         []RecordAllow `json:"allows"`
 	Applies        []RecordApply `json:"applies"`
 	Fetches        []RecordFetch `json:"fetches"`
 	EventsUnlisted int64         `json:"eventsUnlisted"`
+}
+
+// RecordCredential is the use of a stored credential, whose key the session never had. Task is what
+// was sent while the task ran, also by something else in the session, and Session is everything
+// since the session was started.
+type RecordCredential struct {
+	Name     string              `json:"name"`
+	Provider string              `json:"provider"`
+	Host     string              `json:"host"`
+	Task     RecordCredentialUse `json:"task"`
+	Session  RecordCredentialUse `json:"session"`
+}
+
+// RecordCredentialUse has the requests that went to the provider, and in Refused the reasons for
+// those that did not and for answers that were not passed on. KeyFound counts answers that held the
+// key, which the session did not get. Dropped are the names of headers that were not passed on, and
+// DroppedUnlisted counts headers.
+type RecordCredentialUse struct {
+	Requests        []RecordRequests `json:"requests"`
+	SentBytes       int64            `json:"sentBytes"`
+	ReceivedBytes   int64            `json:"receivedBytes"`
+	Refused         []RecordRefused  `json:"refused"`
+	KeyFound        uint64           `json:"keyFound"`
+	Dropped         []RecordDropped  `json:"dropped"`
+	DroppedUnlisted uint64           `json:"droppedUnlisted"`
+	Faults          uint64           `json:"faults"`
+}
+
+// RecordRequests counts the requests for one method and path that got one kind of answer: 2xx, 3xx,
+// 4xx, 5xx, or none.
+type RecordRequests struct {
+	Request string `json:"request"`
+	Answer  string `json:"answer"`
+	Count   uint64 `json:"count"`
+}
+
+// RecordRefused counts one reason.
+type RecordRefused struct {
+	Reason string `json:"reason"`
+	Count  uint64 `json:"count"`
+}
+
+// RecordDropped counts one name of a header.
+type RecordDropped struct {
+	Header string `json:"header"`
+	Count  uint64 `json:"count"`
 }
 
 // RecordNetwork is what the session asked for while the task ran, the first one first. The
@@ -335,8 +383,40 @@ type SandboxSession struct {
 	Mode     string    `json:"mode"`
 	MemoryMB int       `json:"memoryMB"`
 	Created  time.Time `json:"created"`
+	// Credentials are the stored ones that the session uses, or used when it last ran.
+	Credentials []string `json:"credentials"`
 	// Task is the session's newest task, if it has one. SandboxRun has it next to the session.
 	Task *Task `json:"task,omitempty"`
+}
+
+// SandboxCredential is an API key in Windows Credential Manager, without the key. Sessions are those
+// that use it.
+type SandboxCredential struct {
+	Name      string    `json:"name"`
+	Provider  string    `json:"provider"`
+	Workspace string    `json:"workspace,omitempty"`
+	Stored    time.Time `json:"stored"`
+	Sessions  []string  `json:"sessions"`
+}
+
+// SandboxCredentialList is `hyperbutler sandbox credential ls --json`.
+type SandboxCredentialList struct {
+	Schema      int                 `json:"schema"`
+	Credentials []SandboxCredential `json:"credentials"`
+}
+
+// SandboxCredentialAdd is `hyperbutler sandbox credential add --json`.
+type SandboxCredentialAdd struct {
+	Schema     int               `json:"schema"`
+	Credential SandboxCredential `json:"credential"`
+	Replaced   bool              `json:"replaced"`
+}
+
+// SandboxCredentialRemove is `hyperbutler sandbox credential rm --json`.
+type SandboxCredentialRemove struct {
+	Schema   int      `json:"schema"`
+	Name     string   `json:"name"`
+	Sessions []string `json:"sessions"`
 }
 
 // SandboxSkipped is a project file that was left out of the copy.

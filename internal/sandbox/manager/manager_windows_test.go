@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/hyperbutler/internal/broker/proto"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/ctl"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/wire"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/workspace"
@@ -36,6 +38,8 @@ type fakeVM struct {
 	dir  string
 	gone chan struct{}
 	once sync.Once
+	// request is what the VM was booted with.
+	request BootRequest
 
 	mu   sync.Mutex
 	base workspace.Baseline
@@ -240,6 +244,7 @@ func (v *fakeVM) CutNetwork() {
 
 type fakeHost struct {
 	t           *testing.T
+	creds       fakeStore
 	mu          sync.Mutex
 	vms         map[uint8]*fakeVM
 	disks       map[uint8]bool
@@ -274,6 +279,36 @@ func (h *fakeHost) KeepAwake(string) (func(), error) {
 	return func() { h.awake.Add(-1) }, nil
 }
 
+// fakeStore has credentials and their keys.
+type fakeStore struct {
+	mu   sync.Mutex
+	keys map[string]string
+}
+
+func (s *fakeStore) set(name, key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keys == nil {
+		s.keys = map[string]string{}
+	}
+	s.keys[name] = key
+	if key == "" {
+		delete(s.keys, name)
+	}
+}
+
+func (h *fakeHost) Credential(name string) (cred.Entry, string, error) {
+	h.creds.mu.Lock()
+	defer h.creds.mu.Unlock()
+	key, ok := h.creds.keys[name]
+	if !ok {
+		return cred.Entry{}, "", cred.ErrNotFound
+	}
+	return cred.Entry{Name: name, Provider: cred.Anthropic}, key, nil
+}
+
+func (h *fakeHost) CredentialRoots() (*x509.CertPool, error) { return nil, nil }
+
 func (h *fakeHost) Boot(_ context.Context, r BootRequest) (VM, error) {
 	if h.booting != nil {
 		<-h.booting
@@ -290,6 +325,7 @@ func (h *fakeHost) Boot(_ context.Context, r BootRequest) (VM, error) {
 	} else {
 		v.dir = h.t.TempDir()
 	}
+	v.request = r
 	h.vms[r.Slot] = v
 	return v, nil
 }

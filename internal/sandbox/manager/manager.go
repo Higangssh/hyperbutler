@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -33,6 +34,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/netstack"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/apply"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/copyin"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/ctl"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/review"
@@ -132,6 +134,8 @@ type BootRequest struct {
 	CPUs, MemoryMB int
 	DiskMeta       uint64
 	Egress         netstack.Egress
+	// Services are served on the gateway of the VM's network.
+	Services []netstack.Service
 }
 
 // Host is what the manager needs of the machine: VMs and their disks, and what it says about
@@ -147,6 +151,10 @@ type Host interface {
 	Boot(ctx context.Context, r BootRequest) (VM, error)
 	CreateDisk(slot uint8, size uint64) (metadataBytes uint64, err error)
 	RemoveDisk(slot uint8) error
+	// Credential reads a stored credential with its key (cred.Store.Read), and CredentialRoots
+	// gives the certificates that providers are checked against, nil for Windows' own.
+	Credential(name string) (cred.Entry, string, error)
+	CredentialRoots() (*x509.CertPool, error)
 }
 
 // Manager holds a user's sessions.
@@ -186,6 +194,7 @@ type sess struct {
 	mu     sync.Mutex
 	vm     *runningVM
 	policy *egress.Policy
+	creds  *attached // of the VM that runs, or ran last
 	sent   map[string]copyin.Copied
 	// The newest review that was printed to a console, which a plain apply writes, and the
 	// newest of the others, which only its ID applies. Nothing else is ever written.
@@ -426,7 +435,7 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 	}
 	switch req.Op {
 	case OpStart:
-		return m.start(ctx, s, progress)
+		return m.start(ctx, s, req, progress)
 	case OpStop:
 		return m.stop(ctx, s, req.Discard, false, progress)
 	case OpRemove:
@@ -467,7 +476,7 @@ func (m *Manager) Handle(ctx context.Context, req *Request, progress func(string
 
 func info(s *sess) Info {
 	r := s.rec
-	in := Info{Name: r.Name, Dir: r.Dir, Running: s.live.Load() != nil, Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created}
+	in := Info{Name: r.Name, Dir: r.Dir, Running: s.live.Load() != nil, Kept: r.Kept, Mode: r.Mode, MemoryMB: r.MemoryMB, Created: r.Created, Credentials: slices.Clone(r.Credentials)}
 	if t := s.tasks.get(0); t != nil {
 		in.Task = t.record()
 	}
@@ -488,29 +497,39 @@ func (m *Manager) list() Reply {
 	return Reply{Sessions: out}
 }
 
-// policyFor makes a session's egress hook: nil for open.
-func policyFor(mode string, allow []string) (netstack.Egress, *egress.Policy, error) {
+// policyFor makes a session's egress hook: nil for open. Nothing in it leads to one of hosts; left
+// are the entries of allow that would, and are not in it.
+func policyFor(mode string, allow []string, hosts []held) (_ netstack.Egress, _ *egress.Policy, left []string, err error) {
 	md, err := egress.ParseMode(mode)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var entries []egress.Entry
 	if md == egress.Dev {
-		entries = egress.DevPreset()
+		for _, e := range egress.DevPreset() {
+			if _, taken := covers(e, hosts); !taken {
+				entries = append(entries, e)
+			}
+		}
 	}
 	for _, a := range allow {
 		e, err := egress.ParseEntry(a)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
+		}
+		if _, taken := covers(e, hosts); taken {
+			left = append(left, a)
+			continue
 		}
 		entries = append(entries, e)
 	}
-	return egress.Hook(md, entries, egress.Options{})
+	hook, pol, err := egress.Hook(md, entries, egress.Options{})
+	return hook, pol, left, err
 }
 
 // reserve picks the session's name and slot and makes it known, so two runs at once
 // cannot take the same ones.
-func (m *Manager) reserve(req *Request) (*sess, error) {
+func (m *Manager) reserve(req *Request, limit int64) (*sess, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	name := req.Name
@@ -543,6 +562,7 @@ func (m *Manager) reserve(req *Request) (*sess, error) {
 			s := &sess{rec: &Record{
 				Name: name, Slot: slot, Dir: req.Dir, Kept: req.Kept, Mode: req.Mode, Allow: req.Allow,
 				CPUs: cpus, MemoryMB: mem, Created: time.Now().UTC().Truncate(time.Second),
+				Credentials: slices.Clone(req.Credentials), CredentialRequests: limit,
 			}}
 			m.sessions[name] = s
 			return s, nil
@@ -582,9 +602,30 @@ func (m *Manager) run(ctx context.Context, req *Request, progress func(string), 
 	if req.Mode == "" {
 		req.Mode = string(egress.Dev)
 	}
-	hook, pol, err := policyFor(req.Mode, req.Allow)
+	limit := int64(0)
+	switch {
+	case len(req.Credentials) == 0 && req.CredentialRequests != nil:
+		return Reply{}, errors.New(limitText)
+	case req.CredentialRequests != nil:
+		limit = *req.CredentialRequests
+	case len(req.Credentials) > 0:
+		limit = DefaultCredentialRequests
+	}
+	creds, hook, pol, left, err := m.attach(req.Credentials, limit, req.Mode, req.Allow, req.Proxy, req.NoProxy, unknownCredential)
 	if err != nil {
 		return Reply{}, err
+	}
+	if len(left) > 0 {
+		e, _ := egress.ParseEntry(left[0])
+		h, _ := covers(e, creds.hosts())
+		return Reply{}, heldBy(h)
+	}
+	room := ctl.MaxEnv
+	if then != nil {
+		room = task.MaxEnv
+	}
+	if _, err := creds.variables(req.Argv, req.Env, room); err != nil {
+		return Reply{}, err // before the VM and the copy
 	}
 	plan, err := copyin.Select(req.Dir, copyin.Options{Include: req.Include, Git: m.git})
 	if err != nil {
@@ -593,13 +634,13 @@ func (m *Manager) run(ctx context.Context, req *Request, progress func(string), 
 	if !req.LargeOK && (plan.Total > copyin.DefaultMaxTotal || len(plan.TooBig) > 0) {
 		return Reply{}, fmt.Errorf("the project is %d MiB in %d files, %d of them over the %d MiB limit; --large copies it anyway", plan.Total>>20, len(plan.Files), len(plan.TooBig), copyin.DefaultMaxFile>>20)
 	}
-	s, err := m.reserve(req)
+	s, err := m.reserve(req, limit)
 	if err != nil {
 		return Reply{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.policy = pol
+	s.policy, s.creds = pol, creds
 	disk := false
 	defer func() {
 		if err == nil {
@@ -639,6 +680,9 @@ func (m *Manager) run(ctx context.Context, req *Request, progress func(string), 
 	progress("starting the session's VM")
 	if err := m.boot(ctx, s, hook); err != nil {
 		return Reply{}, err
+	}
+	if creds != nil {
+		progress(creds.said(limit))
 	}
 	progress(fmt.Sprintf("copying %d files (%d MiB) into the session", len(plan.Files), plan.Total>>20))
 	cctx, cancel := context.WithTimeout(ctx, copyWait)
@@ -683,7 +727,7 @@ func sessionIn(vm VM) *session.Session {
 
 // boot starts s's VM and watches for its end. The caller holds s.mu.
 func (m *Manager) boot(ctx context.Context, s *sess, hook netstack.Egress) error {
-	booted, err := m.host.Boot(ctx, BootRequest{Name: s.rec.Name, Slot: s.rec.Slot, CPUs: s.rec.CPUs, MemoryMB: s.rec.MemoryMB, DiskMeta: s.rec.DiskMeta, Egress: hook})
+	booted, err := m.host.Boot(ctx, BootRequest{Name: s.rec.Name, Slot: s.rec.Slot, CPUs: s.rec.CPUs, MemoryMB: s.rec.MemoryMB, DiskMeta: s.rec.DiskMeta, Egress: hook, Services: s.creds.services()})
 	if err != nil {
 		return err
 	}
@@ -914,25 +958,69 @@ func sameDir(a, b string) (bool, error) {
 	return os.SameFile(fa, fb), nil
 }
 
-func (m *Manager) start(ctx context.Context, s *sess, progress func(string)) (Reply, error) {
+func (m *Manager) start(ctx context.Context, s *sess, req *Request, progress func(string)) (Reply, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	changes := len(req.Credentials) > 0 || req.NoCredentials || req.CredentialRequests != nil
 	if s.vm != nil && !s.vm.ended() {
+		if changes {
+			return Reply{}, fmt.Errorf("a credential is attached when a session starts; stop it first, then \"hyperbutler sandbox start --credential NAME %s\"", s.rec.Name)
+		}
 		in := info(s)
 		return Reply{Session: &in}, nil
 	}
 	m.endVM(s) // one that ended just now
-	hook, pol, err := policyFor(s.rec.Mode, s.rec.Allow)
+	names, limit, gone := s.rec.Credentials, s.rec.CredentialRequests, func(n string) string {
+		return fmt.Sprintf("the credential %s of this session is not stored any more; \"hyperbutler sandbox credential add %s\" stores it again, and \"hyperbutler sandbox start --no-credential %s\" starts without it", n, n, s.rec.Name)
+	}
+	if req.NoCredentials {
+		names = nil
+	} else if len(req.Credentials) > 0 {
+		names, gone = slices.Clone(req.Credentials), unknownCredential
+		if len(s.rec.Credentials) == 0 {
+			limit = DefaultCredentialRequests
+		}
+	}
+	switch {
+	case len(names) == 0 && req.CredentialRequests != nil:
+		return Reply{}, errors.New(limitText)
+	case len(names) == 0:
+		limit = 0
+	case req.CredentialRequests != nil:
+		limit = *req.CredentialRequests
+	}
+	creds, hook, pol, left, err := m.attach(names, limit, s.rec.Mode, s.rec.Allow, req.Proxy, req.NoProxy, gone)
 	if err != nil {
 		return Reply{}, err
 	}
-	s.policy = pol
+	if changes {
+		was, wasLimit := s.rec.Credentials, s.rec.CredentialRequests
+		m.setCredentials(s, names, limit)
+		if err := m.store.save(s.rec); err != nil {
+			m.setCredentials(s, was, wasLimit)
+			return Reply{}, err
+		}
+	}
+	s.policy, s.creds = pol, creds
 	progress("starting the session's VM")
 	if err := m.boot(ctx, s, hook); err != nil {
 		return Reply{}, err
 	}
+	if creds != nil {
+		progress(creds.said(limit))
+	}
+	if len(left) > 0 {
+		progress("not allowed while the credential is attached: " + strings.Join(escaped(left), " "))
+	}
 	in := info(s)
 	return Reply{Session: &in}, nil
+}
+
+// setCredentials changes the session's record. The caller holds s.mu; a list reads under m.mu.
+func (m *Manager) setCredentials(s *sess, names []string, limit int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s.rec.Credentials, s.rec.CredentialRequests = names, limit
 }
 
 // stop ends s's VM, in an orderly way when it can. An unnamed session and one being
@@ -1560,6 +1648,9 @@ func (m *Manager) allow(s *sess, entries []string) (Reply, error) {
 		if err != nil {
 			return Reply{}, err
 		}
+		if h, taken := covers(e, s.creds.hosts()); taken && s.vm != nil {
+			return Reply{}, heldBy(h)
+		}
 		parsed = append(parsed, e)
 	}
 	if s.policy != nil {
@@ -1600,7 +1691,7 @@ func (m *Manager) Term(ctx context.Context, req *Request) (net.Conn, string, err
 		return nil, "", err
 	}
 	s.mu.Lock()
-	vm := s.vm
+	vm, creds := s.vm, s.creds
 	s.mu.Unlock()
 	if vm == nil {
 		return nil, "", fmt.Errorf("%s is stopped; `hyperbutler sandbox start %s` runs it", s.rec.Name, s.rec.Name)
@@ -1617,6 +1708,9 @@ func (m *Manager) Term(ctx context.Context, req *Request) (net.Conn, string, err
 	t := ctl.TermRequest{Attach: req.Attach, Argv: req.Argv, Env: req.Env, Cols: req.Cols, Rows: req.Rows}
 	id := t.Attach
 	if id == "" {
+		if t.Env, err = creds.variables(req.Argv, req.Env, ctl.MaxEnv); err != nil {
+			return nil, "", err
+		}
 		// The first terminal of a boot is the one `attach` goes back to by default.
 		if n := s.terms.Add(1); n == 1 {
 			id = "main"

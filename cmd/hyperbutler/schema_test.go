@@ -144,13 +144,21 @@ func TestSchemaFields(t *testing.T) {
 	checkKeys(t, "sandbox task start and stop", schema.SandboxTask{Schema: 1, Task: tk}, taskKeys("task.", "schema", "task"))
 	checkKeys(t, "sandbox task ls", schema.SandboxTasks{Schema: 1, Tasks: []schema.Task{tk}}, taskKeys("tasks[].", "schema", "tasks"))
 	checkKeys(t, "sandbox task wait", schema.SandboxWait{Schema: 1, TimedOut: true, Tasks: []schema.Task{tk}}, taskKeys("tasks[].", "schema", "timedOut", "tasks"))
+	use := schema.RecordCredentialUse{Requests: []schema.RecordRequests{{}}, Refused: []schema.RecordRefused{{}}, Dropped: []schema.RecordDropped{{}}}
+	useKeys := []string{"seen.credentials", "seen.credentials[].name", "seen.credentials[].provider", "seen.credentials[].host", "seen.credentials[].task", "seen.credentials[].session"}
+	for _, at := range []string{"task", "session"} {
+		for _, k := range []string{"requests", "requests[].request", "requests[].answer", "requests[].count", "sentBytes", "receivedBytes",
+			"refused", "refused[].reason", "refused[].count", "keyFound", "dropped", "dropped[].header", "dropped[].count", "droppedUnlisted", "faults"} {
+			useKeys = append(useKeys, "seen.credentials[]."+at+"."+k)
+		}
+	}
 	checkKeys(t, "sandbox record", schema.SandboxRecord{Schema: 1, Session: "s", Task: 1, Complete: true,
 		Seen: schema.RecordSeen{State: "s", Reason: "r", Detail: "d", Command: []string{"c"}, EnvNames: []string{"E"}, Started: now, Ended: now, Mode: "dev", Allow: []string{},
 			Network: &schema.RecordNetwork{Allowed: []schema.RecordAllowed{{Name: "n"}}, Blocked: []schema.RecordBlocked{{Name: "n"}}},
 			Allows:  []schema.RecordAllow{{At: now}}, Applies: []schema.RecordApply{{At: now, Files: []schema.RecordFile{{Path: "p", Kind: "added", SHA256: "h"}}}},
-			Fetches: []schema.RecordFetch{{At: now}}},
+			Fetches: []schema.RecordFetch{{At: now}}, Credentials: []schema.RecordCredential{{Name: "n", Task: use, Session: use}}},
 		Claimed: schema.RecordClaimed{ExitCode: new(int32), Detail: "d", Changed: []schema.RecordChange{{Path: "p"}}}},
-		[]string{"schema", "session", "task", "complete", "seen", "claimed",
+		append(useKeys, "schema", "session", "task", "complete", "seen", "claimed",
 			"seen.state", "seen.reason", "seen.detail", "seen.command", "seen.envNames", "seen.started", "seen.ended", "seen.ranSeconds", "seen.limitSeconds",
 			"seen.outputBytes", "seen.outputDropped", "seen.outputGap", "seen.mode", "seen.allow", "seen.others", "seen.network", "seen.eventsUnlisted",
 			"seen.network.allowed", "seen.network.allowedUnlisted", "seen.network.blocked", "seen.network.blockedUnlisted",
@@ -160,19 +168,29 @@ func TestSchemaFields(t *testing.T) {
 			"seen.applies", "seen.applies[].at", "seen.applies[].review", "seen.applies[].files", "seen.applies[].unlisted",
 			"seen.applies[].files[].path", "seen.applies[].files[].kind", "seen.applies[].files[].sha256",
 			"seen.fetches", "seen.fetches[].at", "seen.fetches[].branch", "seen.fetches[].commit",
-			"claimed.exitCode", "claimed.detail", "claimed.changed", "claimed.changedUnlisted", "claimed.changed[].path", "claimed.changed[].kind"})
+			"claimed.exitCode", "claimed.detail", "claimed.changed", "claimed.changedUnlisted", "claimed.changed[].path", "claimed.changed[].kind"))
 	checkKeys(t, "sandbox run --detach", schema.SandboxRun{Schema: 1, Files: 1, Bytes: 1, Skipped: []schema.SandboxSkipped{{Path: "p", Reason: "r"}}, Task: tk,
 		Session: schema.SandboxSession{Name: "s", Dir: "d", Running: true, Kept: true, Mode: "dev", MemoryMB: 1, Created: now}},
 		taskKeys("task.", "schema", "session", "files", "bytes", "skipped", "skipped[].path", "skipped[].reason", "task",
-			"session.name", "session.dir", "session.running", "session.kept", "session.mode", "session.memoryMB", "session.created"))
+			"session.name", "session.dir", "session.running", "session.kept", "session.mode", "session.memoryMB", "session.created", "session.credentials"))
 
 	sess := schema.SandboxSession{Name: "s", Dir: "d", Running: true, Kept: true, Mode: "dev", MemoryMB: 1, Created: now, Task: &tk}
 	sessKeys := func(at string, more ...string) []string {
-		for _, k := range []string{"name", "dir", "running", "kept", "mode", "memoryMB", "created", "task"} {
+		for _, k := range []string{"name", "dir", "running", "kept", "mode", "memoryMB", "created", "credentials", "task"} {
 			more = append(more, at+k)
 		}
 		return taskKeys(at+"task.", more...)
 	}
+	cr := schema.SandboxCredential{Name: "n", Provider: "p", Workspace: "w", Stored: now, Sessions: []string{"s"}}
+	crKeys := func(at string, more ...string) []string {
+		for _, k := range []string{"name", "provider", "workspace", "stored", "sessions"} {
+			more = append(more, at+k)
+		}
+		return more
+	}
+	checkKeys(t, "sandbox credential ls", schema.SandboxCredentialList{Schema: 1, Credentials: []schema.SandboxCredential{cr}}, crKeys("credentials[].", "schema", "credentials"))
+	checkKeys(t, "sandbox credential add", schema.SandboxCredentialAdd{Schema: 1, Credential: cr}, crKeys("credential.", "schema", "credential", "replaced"))
+	checkKeys(t, "sandbox credential rm", schema.SandboxCredentialRemove{Schema: 1, Name: "n", Sessions: []string{"s"}}, []string{"schema", "name", "sessions"})
 	checkKeys(t, "sandbox ls", schema.SandboxList{Schema: 1, Sessions: []schema.SandboxSession{sess}}, sessKeys("sessions[].", "schema", "sessions"))
 	checkKeys(t, "sandbox start", schema.SandboxStart{Schema: 1, Session: sess}, sessKeys("session.", "schema", "session"))
 	checkKeys(t, "sandbox stop and rm", schema.SandboxStop{Schema: 1, Session: sess, Removed: true}, sessKeys("session.", "schema", "session", "removed"))
@@ -192,7 +210,7 @@ func TestSchemaFields(t *testing.T) {
 // TestUninstallKinds pins the values of uninstall's item kinds, which scripts match on,
 // and checks that settings.md lists every one.
 func TestUninstallKinds(t *testing.T) {
-	want := []string{"engine", "vm", "acl", "docker-context", "docker-plugins", "scheduled-task", "file", "dir"}
+	want := []string{"engine", "vm", "acl", "docker-context", "docker-plugins", "scheduled-task", "credential", "file", "dir"}
 	if !reflect.DeepEqual(uninstallKinds, want) {
 		t.Fatalf("uninstall kinds %q, want %q: a kind is part of schema %d", uninstallKinds, want, SchemaVersion)
 	}

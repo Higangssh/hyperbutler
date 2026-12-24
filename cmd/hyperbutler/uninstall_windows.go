@@ -17,6 +17,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/engine"
 	"github.com/Higangssh/hyperbutler/internal/engine/dockerctx"
 	"github.com/Higangssh/hyperbutler/internal/guid"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 	"github.com/Higangssh/hyperbutler/internal/transport"
 	"github.com/Higangssh/hyperbutler/internal/vm"
 )
@@ -44,6 +45,8 @@ type planned struct {
 	sid  string // ...or remove this account's entries from the DACL
 	// last: settings.json, removed only when everything before it was.
 	last bool
+	// credential is the name of a stored API key.
+	credential string
 }
 
 // uninstallPlan is what uninstall removes. Every entry is checked to exist, so a
@@ -189,6 +192,7 @@ func (in *install) planUninstall(keepData, up bool) *uninstallPlan {
 			p.add(planned{UninstallItem: UninstallItem{Kind: uninstallDir, Path: in.sandboxDir(), Detail: "empty afterwards"}})
 		}
 	}
+	planCredentials(in, p, keepData)
 	// A download `sandbox install` could not clean up after itself (it was killed).
 	if m, err := filepath.Glob(filepath.Join(in.sandboxMSIDir(), "*")); err == nil {
 		for _, f := range m {
@@ -277,6 +281,22 @@ func (in *install) planUninstall(keepData, up bool) *uninstallPlan {
 		p.notes = append(p.notes, n)
 	}
 	return p
+}
+
+// planCredentials lists the API keys of `sandbox credential add`.
+func planCredentials(in *install, p *uninstallPlan, keepData bool) {
+	store := cred.NewStore(in.l.Tag())
+	names, err := store.Names()
+	if err != nil {
+		p.notes = append(p.notes, "Could not list the API keys that `hyperbutler sandbox credential add` stored: "+err.Error())
+	}
+	for _, n := range names {
+		if keepData {
+			p.keep(uninstallCredential, store.Target(n), "an API key in Windows Credential Manager; kept with --keep-data")
+			continue
+		}
+		p.add(planned{UninstallItem: UninstallItem{Kind: uninstallCredential, Path: store.Target(n), Detail: "an API key in Windows Credential Manager"}, credential: n})
+	}
 }
 
 // planACLs lists the VM access entries (HcsGrantVmAccess, NT VIRTUAL MACHINE\<id>) a
@@ -695,6 +715,8 @@ func cmdUninstall(args []string, stdin io.Reader, stdout, stderr io.Writer) erro
 			err = removeContext(p.restoreCtx, p.restore)
 		case it.Kind == uninstallPlugins:
 			err = removePluginDir(it.Path)
+		case it.Kind == uninstallCredential:
+			err = cred.NewStore(in.l.Tag()).Remove(it.credential)
 		case it.Kind == uninstallTask:
 			err = scheduler.Delete(it.Path)
 		case it.Kind == uninstallFile && it.last:

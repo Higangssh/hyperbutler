@@ -59,7 +59,8 @@ var (
 // CheckName checks a credential's name.
 func CheckName(name string) error {
 	if !nameRE.MatchString(name) {
-		return fmt.Errorf("the credential name %q must be 1 to 32 lower-case letters, digits and hyphens, starting with a letter or digit", name)
+		// Without the text: a key can end up here by mistake.
+		return errors.New("a credential's name is 1 to 32 lower-case letters, digits and hyphens, and starts with a letter or digit")
 	}
 	return nil
 }

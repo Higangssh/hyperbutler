@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -294,6 +295,30 @@ func readCAExtra(s *Settings, copyPath string) ([][]byte, error) {
 		return certs, fmt.Errorf("ca.extraFile %s: the copy in %s is not the one `config set` made of it (settings.json changed by hand?); the copy is used; run `hyperbutler config set ca.extraFile %s` to copy the file again", s.CAExtraFile, copyPath, s.CAExtraFile)
 	}
 	return certs, nil
+}
+
+// ExtraRoots returns the certificates of Windows with those of ca.extraFile, or nil if the settings
+// name none.
+func ExtraRoots(s *Settings, l Layout) (*x509.CertPool, error) {
+	if s.CAExtraFile == "" {
+		return nil, nil
+	}
+	certs, err := readCAExtra(s, l.CAExtraPath())
+	if certs == nil {
+		return nil, err
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, err
+	}
+	for _, der := range certs {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, fmt.Errorf("ca.extraFile %s: %w", s.CAExtraFile, err)
+		}
+		pool.AddCert(c)
+	}
+	return pool, nil
 }
 
 // SaveCAExtra makes data the engine's copy of ca.extraFile (Layout.CAExtraPath),

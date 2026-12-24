@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/ctl"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/review"
@@ -159,6 +160,9 @@ type taskRun struct {
 	facts *task.Facts
 	edits int
 	tally *egress.Tally
+	// creds are those of the task's VM, and used what they had been used for before it.
+	creds *attached
+	used  []cred.Use
 	// why is what ends the task's VM, if something does. The task ends of the first once the VM
 	// is gone. again, if set, is closed when nothing ends it any more.
 	why     []cause
@@ -276,7 +280,11 @@ func (m *Manager) startTask(s *sess, req *Request) (*taskRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	start, key, err := task.Request(n, req.Argv, req.Env)
+	env, err := s.creds.variables(req.Argv, req.Env, task.MaxEnv)
+	if err != nil {
+		return nil, err
+	}
+	start, key, err := task.Request(n, req.Argv, env)
 	if err != nil {
 		return nil, err
 	}

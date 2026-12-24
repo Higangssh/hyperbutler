@@ -44,6 +44,7 @@ func (t *taskRun) openFacts() {
 	if s.policy != nil {
 		t.tally = s.policy.Tally()
 	}
+	t.creds, t.used = s.creds, s.creds.use()
 	t.count()
 }
 
@@ -63,6 +64,9 @@ func (l *taskList) ranIn(vm *runningVM) bool {
 // or is the only one that has t.
 func (t *taskRun) count() {
 	t.facts.Others = t.facts.Others || t.s.terms.Load() > 0
+	if t.creds != nil {
+		t.facts.Credentials = credentialUse(t.used, t.creds.use())
+	}
 	if t.tally == nil {
 		return
 	}
@@ -88,6 +92,7 @@ func (t *taskRun) closeFacts() {
 		t.tally.Stop()
 		t.tally = nil
 	}
+	t.creds = nil
 }
 
 // finishFacts asks the session once which files it changed, and completes the facts. A VM that

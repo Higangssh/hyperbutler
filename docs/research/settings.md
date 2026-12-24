@@ -457,7 +457,9 @@ and its `Set-Content -Encoding utf8` puts a byte order mark first. To save a doc
   says the zip is not private.
 - `uninstall`: `schema`, `home`, `dryRun`, `keepData`, `items` (`kind`, `path`, `detail`;
   `[]` when no trace is left), and when there are any `kept`, `failed` and `notes`. Kinds:
-  `engine`, `vm`, `acl`, `docker-context`, `docker-plugins`, `scheduled-task`, `file`, `dir`.
+  `engine`, `vm`, `acl`, `docker-context`, `docker-plugins`, `scheduled-task`, `credential`,
+  `file`, `dir`. `credential` (added 2026-12-24, within schema 1) is an API key that `sandbox
+  credential add` stored, by its address in Windows Credential Manager.
   `scheduled-task` (added 2026-11-01, within schema 1) is the autostart task, by its Task
   Scheduler path; uninstall lists it only for the installation in
   `%LOCALAPPDATA%\hyperbutler`, the one the task starts.
@@ -515,18 +517,27 @@ and its `Set-Content -Encoding utf8` puts a byte order mark first. To save a doc
     `sandbox task ls` (`exited` is what the session said); `detail`, unless it is the session's;
     `mode`; `allow` (what the session could reach besides the mode's own list when the task
     started); `others` (a terminal or an earlier task may have caused some of the traffic);
-    `network`; and what you did until the next task started: `allows` (`at`, `allow`), `applies`
+    `network`; `credentials`; and what you did until the next task started: `allows` (`at`, `allow`), `applies`
     (`at`, `review`, `files` with `path`, `kind` and, unless it was deleted, `sha256` of what was
     written, and `unlisted`), `fetches` (`at`, `branch`, `commit`) and `eventsUnlisted`.
   - `network` is absent in the `open` mode, which checks nothing. `allowed` has `name`, `port` (0:
     it was looked up; else it was connected to), `count`, `first` and `last`; whether a server
     answered is not known. `blocked` has `name`, `kind` (as in `sandbox blocked`), `count`, `first`
     and `last`. `allowedUnlisted` and `blockedUnlisted` count events that had no room.
+  - `credentials` (added 2026-12-24, REQ-SBX-022) has the stored credentials of the session: `name`,
+    `provider`, `host`, and `task` and `session` with the same fields: what was sent while the task
+    ran, and since the session was started. `requests` (`request`, the method and path; `answer`:
+    `2xx`, `3xx`, `4xx`, `5xx` or `none`; `count`) went to the provider. `sentBytes` and
+    `receivedBytes` are their bodies. `refused` (`reason`, `count`) did not go there, or their
+    answer was not passed on. `keyFound` counts answers that had the key in them, which the session
+    did not get. `dropped` (`header`, `count`) are names of headers that were left out, and
+    `droppedUnlisted` counts headers without room. `faults` are errors in hyperbutler.
   - `claimed` is what the session says: `exitCode`, unless it was lost; `detail`, why it did not take the command;
     `changed` (`path`, `kind`), the files that differed from the session's first copy when the
     task ended; and `changedUnlisted`.
 - `sandbox run --detach` (added 2026-12-22): `schema`, `session` (`name`, `dir`, `running`,
-  `kept`, `mode`, `memoryMB`, `created`), `files` and `bytes` (what was copied), `skipped` (what
+  `kept`, `mode`, `memoryMB`, `created`, and since 2026-12-24 `credentials`, the names of the stored
+  credentials that it has), `files` and `bytes` (what was copied), `skipped` (what
   was left out: `path`, `reason`) and `task`, as above. The other documents have the task in
   `session`; this one has it only next to it. When the command exits with 4, because the
   session did not take the task, it and `task start` still print the document.
@@ -535,6 +546,11 @@ and its `Set-Content -Encoding utf8` puts a byte order mark first. To save a doc
   is text on standard error with an exit code that is not 0, and standard output is then empty,
   except after an `apply` as said below. Lists are `[]` when they are empty.
   - `sandbox ls`: `schema` and `sessions`, the oldest first.
+  - `sandbox credential ls` (added 2026-12-24, REQ-SBX-021; this one and the next two have no
+    `session`): `schema` and `credentials`, each with `name`, `provider`, `workspace` if it has one,
+    `stored` (when) and `sessions` (those that use it). Never the key or anything about it.
+  - `sandbox credential add`: `schema`, `credential`, as above, and `replaced`.
+  - `sandbox credential rm`: `schema`, `name` and `sessions`.
   - `sandbox start`: `schema` and `session`.
   - `sandbox stop` and `rm`: `schema`, `session` as it ended, and `removed`: it is deleted, as
     `stop` does with an unnamed session.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Higangssh/hyperbutler/internal/sandbox/copyin"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 )
 
 // MaxSlot mirrors the broker's: a user runs at most this many sessions. A test holds the
@@ -24,16 +25,21 @@ const maxRecord = 256 << 20
 // Record is what survives the manager: a session's file in the sandbox folder. A crash or
 // the user can leave anything there, so ParseRecord is strict.
 type Record struct {
-	Name     string    `json:"name"`
-	Slot     uint8     `json:"slot"`
-	Dir      string    `json:"dir"`
-	Kept     bool      `json:"kept"`
-	Mode     string    `json:"mode"`
-	Allow    []string  `json:"allow,omitempty"`
-	CPUs     int       `json:"cpus"`
-	MemoryMB int       `json:"memoryMB"`
-	DiskMeta uint64    `json:"diskMeta"`
-	Created  time.Time `json:"created"`
+	Name  string   `json:"name"`
+	Slot  uint8    `json:"slot"`
+	Dir   string   `json:"dir"`
+	Kept  bool     `json:"kept"`
+	Mode  string   `json:"mode"`
+	Allow []string `json:"allow,omitempty"`
+	// Credentials are the names of the stored ones that a start attaches (ADR 0015). On disk,
+	// Mode then ends in heldMode.
+	Credentials []string `json:"credentials,omitempty"`
+	// CredentialRequests is how many model requests each start gives, 0 for no limit.
+	CredentialRequests int64     `json:"credentialRequests,omitempty"`
+	CPUs               int       `json:"cpus"`
+	MemoryMB           int       `json:"memoryMB"`
+	DiskMeta           uint64    `json:"diskMeta"`
+	Created            time.Time `json:"created"`
 	// Git says the project's history went in, so commits can come out.
 	Git bool `json:"git,omitempty"`
 	// Fetched is the commit `sandbox commits` last brought back.
@@ -42,6 +48,10 @@ type Record struct {
 	// A hex SHA-256; a symbolic link has "link:" and its target instead.
 	Sent map[string]string `json:"sent"`
 }
+
+// heldMode makes a mode that the managers before protocol 4 do not know. They ignore the
+// credentials, and would start the session with the provider's host open; so they refuse it.
+const heldMode = "+credential"
 
 // ParseRecord reads and checks a record.
 func ParseRecord(b []byte) (*Record, error) {
@@ -58,6 +68,16 @@ func ParseRecord(b []byte) (*Record, error) {
 	if !filepath.IsAbs(r.Dir) {
 		return nil, fmt.Errorf("project %q is not an absolute path", r.Dir)
 	}
+	mode, isHeld := strings.CutSuffix(r.Mode, heldMode)
+	if isHeld != (len(r.Credentials) > 0) || r.CredentialRequests < 0 {
+		return nil, fmt.Errorf("mode %q with %d credentials", r.Mode, len(r.Credentials))
+	}
+	for _, c := range r.Credentials {
+		if err := cred.CheckName(c); err != nil {
+			return nil, err
+		}
+	}
+	r.Mode = mode
 	for p, s := range r.Sent {
 		if strings.HasPrefix(s, "link:") {
 			continue
@@ -104,7 +124,11 @@ func (s store) path(name string) string { return filepath.Join(s.dir, name+".jso
 
 // save writes r atomically, so a crash leaves the old record or the new one.
 func (s store) save(r *Record) error {
-	b, err := json.Marshal(r)
+	disk := *r
+	if len(r.Credentials) > 0 {
+		disk.Mode += heldMode
+	}
+	b, err := json.Marshal(&disk)
 	if err != nil {
 		return err
 	}
@@ -171,4 +195,17 @@ func (s store) load() ([]*Record, []error) {
 		}
 	}
 	return out, errs
+}
+
+// CredentialUsers returns the names of the sessions in dir that have each credential. It needs no
+// manager.
+func CredentialUsers(dir string) (map[string][]string, error) {
+	recs, errs := store{dir: dir}.load()
+	out := map[string][]string{}
+	for _, r := range recs {
+		for _, c := range r.Credentials {
+			out[c] = append(out[c], r.Name)
+		}
+	}
+	return out, errors.Join(errs...)
 }

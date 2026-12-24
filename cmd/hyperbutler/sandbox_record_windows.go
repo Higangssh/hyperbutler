@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/manager"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/task"
 	"github.com/Higangssh/hyperbutler/internal/schema"
@@ -90,6 +91,12 @@ func recordJSON(t *task.Record, f *task.Facts) schema.SandboxRecord {
 		}
 		d.Seen.Network = w
 	}
+	d.Seen.Credentials = make([]schema.RecordCredential, len(f.Credentials))
+	for i, c := range f.Credentials {
+		d.Seen.Credentials[i] = schema.RecordCredential{
+			Name: c.Session.Name, Provider: c.Session.Provider, Host: c.Session.Host, Task: useJSON(c.Task), Session: useJSON(c.Session),
+		}
+	}
 	for i, e := range f.Allows {
 		d.Seen.Allows[i] = schema.RecordAllow{At: e.At, Allow: e.Entries}
 	}
@@ -111,6 +118,70 @@ func recordJSON(t *task.Record, f *task.Facts) schema.SandboxRecord {
 		d.Claimed.ChangedUnlisted = c.LeftOut
 	}
 	return d
+}
+
+func useJSON(u cred.Use) schema.RecordCredentialUse {
+	out := schema.RecordCredentialUse{
+		Requests: make([]schema.RecordRequests, len(u.Requests)), SentBytes: u.Sent, ReceivedBytes: u.Received,
+		Refused: make([]schema.RecordRefused, len(u.Refused)), KeyFound: u.KeyFound,
+		Dropped: make([]schema.RecordDropped, len(u.Dropped)), DroppedUnlisted: u.DroppedLeftOut, Faults: u.Faults,
+	}
+	for i, r := range u.Requests {
+		out.Requests[i] = schema.RecordRequests{Request: r.Path, Answer: r.Answer, Count: r.Count}
+	}
+	for i, c := range u.Refused {
+		out.Refused[i] = schema.RecordRefused{Reason: c.Name, Count: c.Count}
+	}
+	for i, c := range u.Dropped {
+		out.Dropped[i] = schema.RecordDropped{Header: c.Name, Count: c.Count}
+	}
+	return out
+}
+
+// printUse prints what the task did with a credential, each number with the one since the session
+// was started.
+func printUse(w *table, c task.CredentialUse) {
+	w.row(fmt.Sprintf("  credential %s: %s, %s", c.Session.Name, c.Session.Provider, c.Session.Host))
+	count := func(l []cred.Count, name string) (n uint64) {
+		for _, x := range l {
+			if x.Name == name {
+				n += x.Count
+			}
+		}
+		return n
+	}
+	both := func(what, more string, task, all uint64) {
+		w.row("    "+what, more, fmt.Sprintf("%dx", task), fmt.Sprintf("%dx since the session started", all))
+	}
+	for _, r := range c.Session.Requests {
+		var n uint64
+		for _, x := range c.Task.Requests {
+			if x.Path == r.Path && x.Answer == r.Answer {
+				n = x.Count
+			}
+		}
+		both(r.Path, r.Answer, n, r.Count)
+	}
+	w.row("    sent", "", fmt.Sprintf("%d bytes", c.Task.Sent), fmt.Sprintf("%d bytes since the session started", c.Session.Sent))
+	w.row("    received", "", fmt.Sprintf("%d bytes", c.Task.Received), fmt.Sprintf("%d bytes since the session started", c.Session.Received))
+	for _, r := range c.Session.Refused {
+		both("refused", r.Name, count(c.Task.Refused, r.Name), r.Count)
+	}
+	for _, r := range c.Session.Dropped {
+		both("header left out", r.Name, count(c.Task.Dropped, r.Name), r.Count)
+	}
+	for _, x := range []struct {
+		what      string
+		task, all uint64
+	}{
+		{"other headers left out", c.Task.DroppedLeftOut, c.Session.DroppedLeftOut},
+		{"key taken out of an answer", c.Task.KeyFound, c.Session.KeyFound},
+		{"errors in hyperbutler", c.Task.Faults, c.Session.Faults},
+	} {
+		if x.all > 0 {
+			both(x.what, "", x.task, x.all)
+		}
+	}
 }
 
 func printRecord(out io.Writer, t *task.Record, f *task.Facts) error {
@@ -188,6 +259,12 @@ func printRecord(out io.Writer, t *task.Record, f *task.Facts) error {
 		w.row("  The open mode checks nothing, so what the session reached is not known.")
 	default:
 		w.row("  What the session reached is not known.")
+	}
+	if len(f.Credentials) > 0 && f.Others && f.Network == nil {
+		w.row("  Something else in the session, a terminal or an earlier task, may have sent some of these requests.")
+	}
+	for _, c := range f.Credentials {
+		printUse(w, c)
 	}
 	for _, e := range f.Allows {
 		w.row("  you allowed", at(e.At), strings.Join(e.Entries, " "))

@@ -46,6 +46,9 @@ const (
 	KindHTTPHost = "http-host"
 	// KindUDP is a UDP flow, which includes QUIC.
 	KindUDP = "udp"
+	// KindCredentialPath is a request to a credential's endpoint for something that it does not
+	// serve (Name is the method and the path).
+	KindCredentialPath = "credential-path"
 )
 
 // BlockedName is one thing that was refused, and how often. Name is safe to show: only
@@ -74,7 +77,13 @@ type blockedLog struct {
 }
 
 func (l *blockedLog) add(name, kind string, now time.Time) {
-	shown := escapeName(lowerASCII(name))
+	shown := ""
+	if kind == KindCredentialPath {
+		method, path, _ := strings.Cut(name, " ")
+		shown = escapeName(method) + " " + escapeName(path)
+	} else {
+		shown = escapeName(lowerASCII(name))
+	}
 	k := blockedKey{shown, kind}
 	if e := l.entries[k]; e != nil {
 		e.Count++
@@ -123,7 +132,7 @@ func blockedReserve(kind string) int {
 // (TestBlockedLogSurvivesPortScan).
 var reservedKinds = []string{
 	KindQuery, KindQueryType, KindWildcardCap, KindPrivateAnswer, KindAddress, KindPort, KindServerName,
-	KindNoServerName, KindECH, KindNotTLS, KindBadHello, KindHTTPHost, KindUDP,
+	KindNoServerName, KindECH, KindNotTLS, KindBadHello, KindHTTPHost, KindUDP, KindCredentialPath,
 }
 
 func blockedReserved() int {

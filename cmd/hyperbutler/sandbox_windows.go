@@ -4,7 +4,9 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,6 +27,7 @@ import (
 	"github.com/Higangssh/hyperbutler/internal/engine"
 	"github.com/Higangssh/hyperbutler/internal/imageset"
 	"github.com/Higangssh/hyperbutler/internal/policy"
+	"github.com/Higangssh/hyperbutler/internal/sandbox/cred"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/ctl"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/egress"
 	"github.com/Higangssh/hyperbutler/internal/sandbox/manager"
@@ -42,6 +45,8 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
         --egress MODE      dev (default), locked or open
         --allow ENTRY      also allow a host: host, host:port, *.host, lan:host (repeat)
         --env NAME         pass this variable from here into the terminal (repeat)
+        --credential NAME  let the agent use this stored API key, which stays here (repeat)
+        --credential-requests N   model requests until the session stops: default 1000, 0: no limit
         --include PATH     copy a file kept out as a secret (repeat)
         --memory MB, --cpus N, --large
   hyperbutler sandbox run --detach [flags] DIR COMMAND [ARG...]
@@ -61,6 +66,11 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
   hyperbutler sandbox task stop [--json] TASK   ends the program; the session goes on
   hyperbutler sandbox record [--json] TASK   what a task did: what this computer saw of it, and
       apart from that what the session says
+  hyperbutler sandbox credential add NAME --provider anthropic [--workspace ID] [--replace] [--json]
+      Stores an API key in Windows Credential Manager, for --credential. It asks for the key, or
+      reads one line from standard input.
+  hyperbutler sandbox credential ls [--json]
+  hyperbutler sandbox credential rm NAME [--json]   works at once, also for running sessions
   hyperbutler sandbox install [--msi FILE]
       Downloads and installs the agent sandbox image, a separate installer of about 260 MB
       that this release pins by hash; Windows asks for permission once. run and start offer
@@ -79,6 +89,8 @@ const sandboxUsage = `hyperbutler sandbox: run a coding agent in a VM of its own
   hyperbutler sandbox allow NAME ENTRY... [--json]   widen a running session's network
   hyperbutler sandbox blocked NAME [--json]   what it asked for and did not get
   hyperbutler sandbox start NAME [--json]     run a stopped session again
+        --credential NAME, --credential-requests N   as for run; a session keeps those it had
+        --no-credential    start it without them
   hyperbutler sandbox stop NAME [--discard] [--json]
   hyperbutler sandbox rm NAME [--discard] [--json]
       With --json, a command prints one JSON document and asks nothing. Errors stay text on
@@ -100,6 +112,9 @@ func cmdSandbox(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, 
 			return 1, err
 		}
 		return 0, stopSandboxManager(in)
+	}
+	if args[0] == "credential" {
+		return sandboxCredential(args[1:], stdin, stdout, stderr)
 	}
 	if err := policyRefuses("hyperbutler sandbox", policy.NameDisableSandbox, machinePolicy().Mandatory.DisableSandbox.V); err != nil {
 		return 1, err
@@ -233,7 +248,7 @@ func spawnSandboxManager(in *install) error {
 	)
 	for _, breakaway := range []bool{true, false} {
 		cmd := exec.Command(exe, "sandbox", "manager") //nolint:gosec // G204: this program with fixed arguments
-		cmd.Dir = in.l.Home
+		cmd.Dir, cmd.Env = in.l.Home, managerEnv(os.Environ())
 		cmd.Stdout, cmd.Stderr = logf, logf
 		flags := uint32(detachedProcess | createNewProcessGroup)
 		if breakaway {
@@ -362,7 +377,7 @@ func (h *sandboxHost) Boot(ctx context.Context, r manager.BootRequest) (manager.
 	}
 	v, err := engine.BootSession(ctx, engine.SessionConfig{
 		Layout: h.l, Slot: r.Slot, Broker: h.broker, Manifest: h.manifest,
-		CPUs: r.CPUs, MemoryMB: r.MemoryMB, DiskBlank: blank, Egress: r.Egress,
+		CPUs: r.CPUs, MemoryMB: r.MemoryMB, DiskBlank: blank, Egress: r.Egress, Services: r.Services,
 		ConsoleLog: console, Logger: h.log,
 	})
 	if err != nil {
@@ -373,6 +388,23 @@ func (h *sandboxHost) Boot(ctx context.Context, r manager.BootRequest) (manager.
 		return nil, sandboxBootError(err, h.custom, h.manifest, pin)
 	}
 	return &sessionVM{SessionVM: v, log: logf}, nil
+}
+
+func (h *sandboxHost) Credential(name string) (cred.Entry, string, error) {
+	return cred.NewStore(h.l.Tag()).Read(name)
+}
+
+// CredentialRoots reads the settings each time, as a change of them would else wait for the
+// manager's end.
+func (h *sandboxHost) CredentialRoots() (*x509.CertPool, error) {
+	s, err := engine.LoadSettings(h.l)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return engine.ExtraRoots(s, h.l)
 }
 
 // sessionVM closes the VM's console log with it.
@@ -484,6 +516,7 @@ func sandboxRun(in *install, args []string, stdin io.Reader, stdout, stderr io.W
 	fs.Var(&allow, "allow", "also allow: host, host:port, *.host, lan:host")
 	fs.Var(&env, "env", "pass this variable into the terminal")
 	fs.Var(&include, "include", "copy a file kept out as a secret")
+	creds := addCredentialFlags(fs, false)
 	detach := fs.Bool("detach", false, "run the command as a background task and return")
 	fs.BoolVar(detach, "d", false, "short for --detach")
 	bg := addTaskFlags(fs)
@@ -521,8 +554,14 @@ func sandboxRun(in *install, args []string, stdin io.Reader, stdout, stderr io.W
 		MemoryMB: *memory, CPUs: *cpus, LargeOK: *large,
 	}
 	if *detach {
-		req.Op, req.Argv, req.Env = manager.OpTaskRun, argv, envs
+		req.Op = manager.OpTaskRun
 		bg.fill(req)
+	}
+	if *detach || len(creds.names) > 0 {
+		req.Argv, req.Env = argv, envs
+	}
+	if err := creds.fill(in, req); err != nil {
+		return 2, err
 	}
 	r, err := sandboxOne(in, req, stderr)
 	if err != nil {
@@ -742,7 +781,7 @@ func sandboxList(in *install, args []string, stdout, stderr io.Writer) (int, err
 		_, _ = fmt.Fprintln(stdout, "no sessions")
 		return 0, nil
 	}
-	t := newTable(stdout, "NAME", "STATE", "KEPT", "NETWORK", "MEMORY", "NEWEST TASK", "PROJECT")
+	t := newTable(stdout, "NAME", "STATE", "KEPT", "NETWORK", "CREDENTIALS", "MEMORY", "NEWEST TASK", "PROJECT")
 	for _, s := range r.Sessions {
 		state := "stopped"
 		if s.Running {
@@ -752,7 +791,7 @@ func sandboxList(in *install, args []string, stdout, stderr io.Writer) (int, err
 		if s.Task != nil {
 			newest = taskRef(s.Task) + " " + taskState(s.Task)
 		}
-		t.row(s.Name, state, strconv.FormatBool(s.Kept), s.Mode, strconv.Itoa(s.MemoryMB)+" MiB", newest, s.Dir)
+		t.row(s.Name, state, strconv.FormatBool(s.Kept), s.Mode, cmp.Or(strings.Join(s.Credentials, " "), "-"), strconv.Itoa(s.MemoryMB)+" MiB", newest, s.Dir)
 	}
 	t.flush()
 	return 0, nil
@@ -1012,6 +1051,10 @@ func sandboxLifecycle(in *install, sub string, args []string, stdin io.Reader, s
 	fs.SetOutput(stderr)
 	discard := fs.Bool("discard", false, "even though it has changes nobody applied")
 	asJSON := jsonFlag(fs)
+	var creds *credentialFlags
+	if sub == "start" {
+		creds = addCredentialFlags(fs, true)
+	}
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		return 2, err
@@ -1030,7 +1073,13 @@ func sandboxLifecycle(in *install, sub string, args []string, stdin io.Reader, s
 		}
 	}
 	op := map[string]manager.Op{"start": manager.OpStart, "stop": manager.OpStop, "rm": manager.OpRemove}[sub]
-	r, err := sandboxOne(in, &manager.Request{Op: op, Name: pos[0], Discard: *discard, Needs: needs}, stderr)
+	req := &manager.Request{Op: op, Name: pos[0], Discard: *discard, Needs: needs}
+	if creds != nil {
+		if err := creds.fill(in, req); err != nil {
+			return 2, err
+		}
+	}
+	r, err := sandboxOne(in, req, stderr)
 	if err != nil {
 		return 1, err
 	}

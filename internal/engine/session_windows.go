@@ -40,6 +40,8 @@ type SessionConfig struct {
 	DiskBlank bool
 	// Egress decides what the session may reach; nil is the `open` mode.
 	Egress netstack.Egress
+	// Services are served to the session on its gateway (ADR 0015).
+	Services []netstack.Service
 	// ConsoleLog receives the guest's serial console in developer mode.
 	ConsoleLog io.Writer
 	Logger     *slog.Logger
@@ -188,7 +190,7 @@ func BootSession(ctx context.Context, c SessionConfig) (_ *SessionVM, err error)
 	if c.ConsoleLog == nil {
 		c.ConsoleLog = io.Discard
 	}
-	g, netSpec, err := setupNet(NetConfig{Egress: c.Egress, NoDiag: true}, log)
+	g, netSpec, err := setupNet(NetConfig{Egress: c.Egress, Services: c.Services, NoDiag: true}, log)
 	if err != nil {
 		return nil, err
 	}

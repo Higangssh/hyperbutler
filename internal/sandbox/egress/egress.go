@@ -207,6 +207,15 @@ func (p *Policy) Allow(e Entry) error {
 	return nil
 }
 
+// Refused counts a request that a credential's endpoint did not serve: its method and path, as the
+// guest sent them, with a space in between.
+func (p *Policy) Refused(what string) {
+	now := p.now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.block(what, KindCredentialPath, now)
+}
+
 // verdict is whether a name may be resolved.
 type verdict int
 

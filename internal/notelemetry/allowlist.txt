@@ -118,3 +118,9 @@ internal/gui/webview2/loader_windows.go url:go.microsoft.com 1 the WebView2 Runt
 # resolver rule makes every name lookup of the browser's network stack fail.
 cmd/hyperbutler/gui_windows.go exec:computed 2 this executable (os.Executable): gui --wait, and start, stop, restart or config daemon apply
 internal/gui/app/run_windows.go url:hb.localhost 1 the page's origin, answered in process by WebResourceRequested; never resolved or connected to
+
+# The credentials of agent sandbox sessions (ADR 0015, REQ-SBX-018). A request goes out only when a
+# program in a session made one, only in a session that the user started with --credential, and only
+# to the one host of the credential's provider in internal/sandbox/endpoint/provider.go.
+internal/sandbox/endpoint/endpoint.go net/http.Transport 2 calls the fixed host of a provider, for a request from the session
+internal/sandbox/endpoint/endpoint.go net.Dialer 1 the same connection, or the user's proxy for it

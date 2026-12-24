@@ -131,6 +131,12 @@ func Host(id cred.Provider) string {
 	return ""
 }
 
+// Sets reports whether a provider's credential sets a variable in the guest.
+func Sets(id cred.Provider, variable string) bool {
+	p := providerOf(id)
+	return p != nil && slices.ContainsFunc(p.env(""), func(e string) bool { return strings.HasPrefix(e, variable+"=") })
+}
+
 func isTrue(v string) bool { return v == "true" }
 
 // isWord takes the numbers and IDs of a list's pages.
