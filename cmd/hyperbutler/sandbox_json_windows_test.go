@@ -28,7 +28,7 @@ func work(running bool) *manager.Info {
 	return &manager.Info{Name: "work", Dir: `C:\src\my <app>`, Running: running, Kept: true, Mode: "dev", MemoryMB: 2048, Created: taskBegan}
 }
 
-const workJSON = `{"name":"work","dir":"C:\\src\\my <app>","running":true,"kept":true,"mode":"dev","memoryMB":2048,"created":"2026-12-22T05:32:10Z"}`
+const workJSON = `{"name":"work","dir":"C:\\src\\my <app>","running":true,"kept":true,"mode":"dev","memoryMB":2048,"created":"2026-12-22T05:32:10Z","credentials":[]}`
 
 var stoppedJSON = strings.Replace(workJSON, `"running":true`, `"running":false`, 1)
 
