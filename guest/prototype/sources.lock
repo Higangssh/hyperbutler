@@ -18,7 +18,8 @@
 # libseccomp 2.6.2-r0 and busybox 1.37.0-r35. On 2026-12-22 docker-engine moved to edge's
 # 29.10.2-r0 for its security fixes, which v3.24 does not have: the one pin that may come
 # from edge, because the image takes only its rebuild (engine-nonpie; ADR 0005, "Docker
-# Engine ahead of v3.24"). linux-virt moved to 6.18.70-r0 with it.
+# Engine ahead of v3.24"). linux-virt moved to 6.18.70-r0 with it, and to 6.18.71-r0 on
+# 2026-12-24.
 #
 # Every pinned file is also kept in this repository's `guest-inputs` pre-release, which
 # the builds fall back to when the URL no longer serves it (ADR 0005). Changing a pin
@@ -28,7 +29,7 @@
 # build runs `apk verify` on each package (scripts/guest-image/fetch-verify.sh), and so
 # does build.ps1, in the digest-pinned Alpine container it already uses for mkfs.erofs.
 # A release accepts nothing else (strict mode); ADR 0005, "Docker Engine from Alpine".
-linux-virt     4796727f28dee4a241856e3d644ed2be20cce9f99480eaeed43bd9a3ecb586de https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-virt-6.18.70-r0.apk
+linux-virt     8101fae26b5d3e66a1975b09959fb578b6fccea2ef896d4adb757da70dd4b6b2 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-virt-6.18.71-r0.apk
 ca-certificates-bundle bb008f6d214b6af7576324659856fb63dc8dcb4373f8345ff706388696f1254d https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ca-certificates-bundle-20261020-r0.apk
 busybox-static c20eb385b7b283b15141ffbe78c9bbe8684a6fda9c4a28f0c0a9052e1c46d8da https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-static-1.37.0-r35.apk
 # Docker Engine (Moby) and what it runs, from community (main for libseccomp). These are
