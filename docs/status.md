@@ -165,8 +165,11 @@ the MCP sandbox tools ([ADR 0014](adr/0014-unattended-agent-tasks.md)), containe
 installed, passed through their broker in the foreground: `bench/compat` (62 of 62),
 `bench/compose`, a volume kept across a restart, and a sandbox task with network limits, `diff`,
 `apply` and `commits`. Seven of the compat tools passed on the same guest image (Java and .NET were
-skipped). Not tested: its MSI over v0.4.0, `--credential` as built with a real key, and the MCP
-sandbox tools with a manager started from an ordinary terminal. Its 24 h soak (2026-12-25 to
+skipped). After publishing (2026-12-26), both of its MSIs were installed over v0.4.0 on the same
+PC, and the installed files are those of the release. Through the broker service `bench/compat`
+(62 of 62), `bench/compose`, a volume kept across a restart, `doctor` and the same kind of sandbox
+task passed; the engine started in 1.6 s. Not tested: `--credential` as built with a real key, and
+the MCP sandbox tools with a manager started from an ordinary terminal. Its 24 h soak (2026-12-25 to
 12-26, 258,100 docker commands, none failed) was flagged on engine threads, handles and adjusted
 private bytes: they rose in steps in the first 8 h and were flat for the last 16 h. It was
 accepted for v0.5.0 with that exception ([release.md](release.md)).
