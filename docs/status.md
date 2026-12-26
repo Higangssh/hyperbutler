@@ -168,8 +168,8 @@ installed, passed through their broker in the foreground: `bench/compat` (62 of 
 skipped). Not tested: its MSI over v0.4.0, `--credential` as built with a real key, and the MCP
 sandbox tools with a manager started from an ordinary terminal. Its 24 h soak (2026-12-25 to
 12-26, 258,100 docker commands, none failed) was flagged on engine threads, handles and adjusted
-private bytes: they rose in steps in the first 8 h and were flat for the last 16 h
-([release.md](release.md)).
+private bytes: they rose in steps in the first 8 h and were flat for the last 16 h. It was
+accepted for v0.5.0 with that exception ([release.md](release.md)).
 
 Bind mounts from Windows paths work but are not yet fast for write-heavy trees: use a
 named volume for `node_modules`.

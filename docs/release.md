@@ -372,7 +372,8 @@ soak runs separately and its result goes here.
     - Re-judged from the CSV without the first 8 h, the remaining 16 h pass every metric, with
       `private_bytes_adj` +0.30 MiB and handles and threads +0. That window was chosen after
       seeing the data: it shows that the growth stopped, and is not a pass of the gate.
-    - Not yet accepted for v0.5.0.
+    - **Accepted for v0.5.0** by the maintainer (2026-12-26) as the 24 h gate, with this
+      exception recorded.
 - [ ] The 45 MB working set seen under the soak workload is profiled and explained
   (ADR 0003, Consequences) before any memory budget is claimed.
 - [x] `go test -race ./...` and the goleak meta-test pass on Windows and Linux (CI).
