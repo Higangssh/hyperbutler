@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -141,5 +143,11 @@ func integrity(t windows.Token) (uint32, error) {
 		return 0, fmt.Errorf("read the integrity level: %w", err)
 	}
 	sid := (*windows.Tokenmandatorylabel)(unsafe.Pointer(&buf)).Label.Sid
-	return sid.SubAuthority(uint32(sid.SubAuthorityCount()) - 1), nil
+	// Read from its text: SubAuthority makes a pointer into buf that the race build refuses.
+	level, ok := strings.CutPrefix(sid.String(), "S-1-16-")
+	v, err := strconv.ParseUint(level, 10, 32)
+	if !ok || err != nil {
+		return 0, fmt.Errorf("read the integrity level: %s is not a level", sid)
+	}
+	return uint32(v), nil
 }

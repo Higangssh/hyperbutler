@@ -89,7 +89,7 @@ func TestChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Count, then 12 bytes each. An ordinary program has five or six; an administrator, 24.
-	if n := uint32(privs[0]); n > 8 { //nolint:gosec // G115: the count is the first 32 bits
+	if n := uint32(privs[0]); n > 8 {
 		t.Errorf("%d privileges", n)
 	}
 
@@ -140,7 +140,7 @@ func TestLowered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, "-test.run=^TestChild$", "-test.v") //nolint:gosec // G204: this test binary
+	cmd := exec.Command(exe, "-test.run=^TestChild$", "-test.v")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	done, err := lower(cmd)
 	if err != nil {
