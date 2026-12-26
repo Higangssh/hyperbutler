@@ -361,6 +361,35 @@ func TestConnectStartsOne(t *testing.T) {
 	}
 }
 
+// lateContext is over when a try to connect asks about it after the manager was started: during
+// that try, not between two.
+type lateContext struct {
+	context.Context
+	started bool
+	done    chan struct{}
+}
+
+func (c *lateContext) Done() <-chan struct{} { return c.done }
+
+func (c *lateContext) Err() error {
+	if !c.started {
+		return nil
+	}
+	if !isClosed(c.done) {
+		close(c.done)
+	}
+	return context.DeadlineExceeded
+}
+
+// TestConnectEndsDuringATry: what the user reads does not depend on the moment the time is up.
+func TestConnectEndsDuringATry(t *testing.T) {
+	ctx := &lateContext{Context: context.Background(), done: make(chan struct{})}
+	_, err := Connect(ctx, testPipe(t), true, func() error { ctx.started = true; return nil })
+	if err == nil || err.Error() != "the sandbox manager did not start" {
+		t.Fatalf("%v", err)
+	}
+}
+
 // TestSecondManagerTouchesNothing: two commands at once can start two managers. The one that is
 // too late must not take the other's running task for one that a dead manager left.
 func TestSecondManagerTouchesNothing(t *testing.T) {

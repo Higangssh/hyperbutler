@@ -126,6 +126,12 @@ type Client struct {
 // would be bound like it.
 func Connect(ctx context.Context, pipe string, free bool, start func() error) (*Client, error) {
 	started, replaced := false, false
+	late := func() error {
+		if started {
+			return errors.New("the sandbox manager did not start")
+		}
+		return errors.New("the sandbox manager did not end")
+	}
 	for {
 		c, err := connect(ctx, pipe, free && !started && !replaced)
 		switch {
@@ -140,15 +146,14 @@ func Connect(ctx context.Context, pipe string, free bool, start func() error) (*
 					return nil, err
 				}
 			}
+		case ctx.Err() != nil && (started || replaced):
+			return nil, late() // the time was up during the try
 		default:
 			return nil, err
 		}
 		select {
 		case <-ctx.Done():
-			if started {
-				return nil, errors.New("the sandbox manager did not start")
-			}
-			return nil, errors.New("the sandbox manager did not end")
+			return nil, late()
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
