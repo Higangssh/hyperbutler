@@ -347,6 +347,32 @@ soak runs separately and its result goes here.
       2 h 10 min, 12 h 53 min and 20 h 31 min.
     - **Accepted for v0.4.0** (2026-12-23), which is rc.3 with two fixes in the agent
       sandbox; the engine, the broker and the guest are the same. The engine through the installed broker service had its 24 h in the first run.
+  - **24 h run for v0.5.0**, 2026-12-25 15:41 to 2026-12-26 15:41 KST, v0.5.0-rc.1 from its
+    release zip, not installed: the engine ran through rc.1's own broker in the foreground,
+    not the installed service. Started by a one-shot scheduled task under a headless console,
+    1 h warm-up (23 h window), bind mounts and a published port: 258100 docker commands,
+    0 failed. The soak tool reported **FAIL on three metrics**: `private_bytes_adj` (level
+    +4.66 MiB against an allowed 2.30 MiB), handles (+24 against 21.8) and threads (+3 against
+    2.0). Every other judged metric passed: goroutines +0, `heap_inuse` +0.25 MiB against
+    1.65 MiB, vmmem +7.4 MiB against 64 MiB, vmwp, broker private bytes and broker handles
+    flat.
+    - Threads went from 28 to 32 in four steps (2.05, 4.66, 5.54 and 7.71 h) and stayed at 32
+      for the last 16 h. The Go runtime's own count (`go_threads`) made the same four steps, 27
+      to 31, so all four are the runtime's. The last two runs ended at 31 and 32; this one had
+      fewer at the end of its warm-up (28, against 29 and 31). What made the runtime add each
+      one is not recorded.
+    - Handles rose with the threads, 402 to 435, and were flat after the last one. The second
+      run for v0.4.0 ended at 436.
+    - `private_bytes_adj` rose almost all at once, at 4.89 h, when the Go runtime added 4 MiB to
+      its heap's address space, its smallest unit. Of that, 3.4 MiB showed up in
+      `heap_released`, which this metric adds back, while private bytes rose 0.6 MiB. Private
+      bytes without the adjustment rose 1.46 MiB over the window, within the allowance, to
+      90.8 MiB (91.2 MiB at the end of the second v0.4.0 run). The heap profile has no new
+      owner.
+    - Re-judged from the CSV without the first 8 h, the remaining 16 h pass every metric, with
+      `private_bytes_adj` +0.30 MiB and handles and threads +0. That window was chosen after
+      seeing the data: it shows that the growth stopped, and is not a pass of the gate.
+    - Not yet accepted for v0.5.0.
 - [ ] The 45 MB working set seen under the soak workload is profiled and explained
   (ADR 0003, Consequences) before any memory budget is claimed.
 - [x] `go test -race ./...` and the goleak meta-test pass on Windows and Linux (CI).
