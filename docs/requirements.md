@@ -178,6 +178,7 @@ Status on the reference machine (2026-10-31, `hyperbutler-dev` with the user-mod
 | REQ-PLAT-006 | Runs natively on Windows on ARM64. | P0 criteria pass on an ARM64 Windows 11 device with an arm64 guest. | P2 | P4 |
 | REQ-PLAT-007 | Usable under real-time antivirus. | With Defender real-time protection on and no exclusions, REQ-FS-002 and REQ-START-001 still pass within 1.5× of their limits (`bench/av`). Evidence for P3 is weak (†), so the first `bench/av` run also checks whether this requirement is needed. | P1 | P3 |
 | REQ-PLAT-008 | Starting another version says so. | `start` from a different folder or version than the running engine says so and points to `restart`. `state.json` records the engine's executable path and version. | P0 | S9.1 S9.2 |
+| REQ-PLAT-009 | No administrator rights for what runs in the background. | Started from an administrator's terminal with UAC on, the engine and the sandbox manager have no administrator rights: Administrators is not enabled in their tokens and their integrity is medium. `docker` and `stop` work from an ordinary terminal ([ADR 0016](adr/0016-background-processes-without-administrator-rights.md)). | P0 | S5.2 |
 
 ## Sleep and resume
 

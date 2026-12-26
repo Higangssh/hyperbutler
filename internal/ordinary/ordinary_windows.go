@@ -32,17 +32,23 @@ const (
 // do not have. It is false where UAC is off: there is no difference then.
 func Elevated() bool {
 	var kind, n uint32
-	err := windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenElevationType, (*byte)(unsafe.Pointer(&kind)), uint32(unsafe.Sizeof(kind)), &n)
-	if err == nil && kind != elevationTypeFull {
-		return false
-	}
+	kindErr := windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenElevationType, (*byte)(unsafe.Pointer(&kind)), uint32(unsafe.Sizeof(kind)), &n)
 	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil {
 		return true
 	}
-	// Not the elevation type alone: a token made by Lower may keep its parent's.
 	in, err := windows.Token(0).IsMember(admins)
-	return err != nil || in
+	return classify(kind, kindErr, in, err)
+}
+
+// classify is Elevated for a token of this elevation type in which Administrators is enabled or
+// not. The type alone does not do: a token made by Lower keeps its parent's. What cannot be read
+// counts as elevated: the cost is a process with fewer rights than it could have.
+func classify(kind uint32, kindErr error, admin bool, adminErr error) bool {
+	if kindErr == nil && kind != elevationTypeFull {
+		return false
+	}
+	return adminErr != nil || admin
 }
 
 // Lower makes cmd start with ordinary rights if this process is Elevated. Call it when the rest
@@ -101,8 +107,9 @@ func token() (_ windows.Token, err error) {
 			return 0, fmt.Errorf("lower the integrity level: %w", err)
 		}
 	}
-	// An administrator's token gives what its process makes to Administrators, which this one
-	// is not: the process could not open itself, nor could the user's other programs stop it.
+	// By default, only Administrators and SYSTEM may open what an administrator's process makes,
+	// and the process itself: this one could not open itself, nor could the user's other programs
+	// stop it. This is the default of the user's ordinary token.
 	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return 0, err
@@ -111,7 +118,7 @@ func token() (_ windows.Token, err error) {
 	if err := windows.SetTokenInformation(t, windows.TokenOwner, (*byte)(unsafe.Pointer(&owner)), uint32(unsafe.Sizeof(owner))); err != nil {
 		return 0, fmt.Errorf("set the default owner: %w", err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:(A;;GA;;;" + tu.User.Sid.String() + ")(A;;GA;;;SY)")
+	sd, err := windows.SecurityDescriptorFromString("D:(A;;GA;;;" + tu.User.Sid.String() + ")(A;;GA;;;BA)(A;;GA;;;SY)")
 	if err != nil {
 		return 0, err
 	}

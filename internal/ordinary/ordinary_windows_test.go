@@ -3,6 +3,7 @@
 package ordinary
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -18,6 +19,36 @@ import (
 func TestMain(m *testing.M) { leaktest.VerifyTestMain(m) }
 
 const childEnv = "HYPERBUTLER_TEST_ORDINARY"
+
+// elevatedEnv says that these tests are meant to run from an administrator's terminal with UAC on,
+// where TestLowered has something to take away. It fails anywhere else.
+const elevatedEnv = "HYPERBUTLER_TEST_ELEVATED"
+
+func TestClassify(t *testing.T) {
+	const def, full, limited = 1, 2, 3
+	bad := errors.New("no")
+	for _, c := range []struct {
+		name     string
+		kind     uint32
+		kindErr  error
+		admin    bool
+		adminErr error
+		want     bool
+	}{
+		{"a standard user", def, nil, false, nil, false},
+		{"an administrator without UAC, or SYSTEM", def, nil, true, nil, false},
+		{"an administrator's ordinary program", limited, nil, false, nil, false},
+		{"an administrator's elevated program", full, nil, true, nil, true},
+		{"one that Lower started", full, nil, false, nil, false},
+		{"membership unknown", full, nil, false, bad, true},
+		{"type unknown, an administrator", 0, bad, true, nil, true},
+		{"type unknown, not one", 0, bad, false, nil, false},
+	} {
+		if got := classify(c.kind, c.kindErr, c.admin, c.adminErr); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
 
 func member(t *testing.T, sid string) bool {
 	t.Helper()
@@ -97,8 +128,13 @@ func TestChild(t *testing.T) {
 }
 
 // TestLowered: a child has no administrator's rights, whatever this process has, and keeps the
-// environment, the job flags and the membership that lets it start VMs.
+// environment and the membership that lets it start VMs. From an ordinary terminal there is little
+// to take away, so it proves that on CI, whose runner is an administrator, and with elevatedEnv.
 func TestLowered(t *testing.T) {
+	t.Logf("this process is elevated: %v; an administrator: %v", Elevated(), member(t, administrators))
+	if os.Getenv(elevatedEnv) != "" && !Elevated() {
+		t.Fatalf("%s is set, but this is no administrator's terminal", elevatedEnv)
+	}
 	t.Setenv(childEnv, "of-the-parent")
 	exe, err := os.Executable()
 	if err != nil {

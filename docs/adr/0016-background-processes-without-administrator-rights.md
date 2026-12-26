@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-26
-- Requirements: REQ-PLAT-003
+- Requirements: REQ-PLAT-003, REQ-PLAT-009
 
 ## Context
 
@@ -39,8 +39,8 @@ For option 3 there are two ways to get the token:
 - Explorer's token, with `CreateProcessWithTokenW`. It is the user's real ordinary token. It needs a
   running Explorer of the same account, so not over ssh, and trusts whatever process that is.
 - The process's own token through `CreateRestrictedToken` with `LUA_TOKEN`, which takes out the
-  groups and privileges that UAC takes out, then medium integrity, and the user in place of
-  Administrators as default owner and in the default access list. Windows starts a process with a
+  groups and privileges that UAC takes out, then medium integrity, and the user added to
+  the default access list, as in the user's ordinary token. Windows starts a process with a
   restricted form of the caller's own token without a further privilege.
 
 ## Decision
@@ -59,12 +59,34 @@ Option 3 with the restricted token (`internal/ordinary`), for the engine and the
 
 ## Adversarial review
 
-To be filled in from the review.
+Reviewed on 2026-12-26, with the code. The review found no way for the background processes to keep
+the rights. It read the elevated token of a UAC pair and a `LUA_TOKEN` copy of it: Administrators is
+for denying only, 5 of 24 privileges are left, Hyper-V Administrators stays enabled, and the
+integrity level and the default access list are the administrator's, which is why the code sets
+both.
+
+1. **The default access list had no entry for Administrators,** which the user's ordinary token has.
+   Fixed.
+2. **The tests prove little from an ordinary terminal,** where there is nothing to take away.
+   Accepted in part: the decision whether a process is elevated is a function with a table test,
+   the test says what it ran as, and with `HYPERBUTLER_TEST_ELEVATED=1` it fails unless it runs from
+   an administrator's terminal.
+3. **It is not the user's ordinary token.** True; see Consequences.
+4. **Over ssh, an administrator outside Hyper-V Administrators can no longer start the VM,** broker
+   service or not, because the service serves interactive sign-ins only. True; see Consequences.
+5. **`hyperbutler-dev run` still serves its pipe with the rights of its terminal.** Rejected: a
+   developer's foreground tool that is not in a release.
+6. **If the token's type cannot be read, an administrator without UAC is taken for elevated.**
+   Rejected: a wrong guess there costs rights, and the other way round it would give them.
 
 ## Consequences
 
 - A bind mount or a sandbox project in a folder that only an administrator can open fails from an
   elevated terminal as from any other.
+- The process stays in the elevated half's logon session. A network drive that was mapped in an
+  ordinary program may not be there, as it was not before.
+- An administrator who signs in over ssh, or runs a scheduled task without a desktop, has to be in
+  Hyper-V Administrators.
 - An engine or a manager that an earlier version started elevated keeps its rights until it ends:
   an upgrade is complete after `hyperbutler restart`.
 - The elevated `hyperbutler` command itself still reads the user's settings, as every program does

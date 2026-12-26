@@ -53,17 +53,18 @@ func TestElevatedRefused(t *testing.T) {
 	}
 }
 
-// TestHCSAccessWithoutElevation: an administrator's console does not count as HCS access, because
-// the engine that it starts does not get its rights.
-func TestHCSAccessWithoutElevation(t *testing.T) {
-	old := elevated
-	t.Cleanup(func() { elevated = old })
-	elevated = func() bool { return true }
-	member, err := inHyperVAdmins()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := canUseHCS(); got != member {
-		t.Errorf("HCS access %v, want %v", got, member)
+// TestHCSAccess: an administrator's terminal does not count as HCS access, because the engine that
+// it starts does not get its rights.
+func TestHCSAccess(t *testing.T) {
+	for _, c := range []struct{ admin, more, member, want bool }{
+		{false, false, false, false},
+		{false, false, true, true},
+		{true, true, false, false}, // an administrator's terminal
+		{true, true, true, true},
+		{true, false, false, true}, // UAC is off
+	} {
+		if got := hcsAccess(c.admin, c.more, c.member); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
 	}
 }

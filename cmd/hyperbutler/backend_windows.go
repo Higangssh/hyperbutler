@@ -153,12 +153,13 @@ func customImageDir(dir string) bool {
 // Administrators, or with administrator rights where UAC is off. An elevated terminal does not
 // count, as the engine does not get its rights (package ordinary).
 func canUseHCS() bool {
-	if windows.GetCurrentProcessToken().IsElevated() && !elevated() {
-		return true
-	}
 	member, err := inHyperVAdmins()
-	return err == nil && member
+	return hcsAccess(windows.GetCurrentProcessToken().IsElevated(), elevated(), err == nil && member)
 }
+
+// hcsAccess is canUseHCS for a process with administrator rights (admin), which the user's other
+// programs lack (more), of a member of Hyper-V Administrators.
+func hcsAccess(admin, more, member bool) bool { return member || admin && !more }
 
 // serviceUsable reports whether the broker service runs, after starting it if it is
 // stopped; otherwise err says why not, and installed whether the service exists (a
