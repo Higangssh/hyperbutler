@@ -65,6 +65,9 @@ type HCSConfig struct {
 	// StateDir is a directory of the broker's own (created with a DACL for the broker's
 	// account only), where the runtime id probe creates its file.
 	StateDir string
+	// NewStateDir creates a fresh private state directory. It is called once when a
+	// Probe fails because the current state directory disappeared.
+	NewStateDir func() (string, error)
 	// AllowUnpinned boots an image without the SHA-256 pin (a development build, which
 	// carries none). Without it an unpinned broker refuses every start.
 	AllowUnpinned bool
@@ -153,6 +156,7 @@ func (hcsCalls) Probe(dir, id string) (guid.GUID, uint32, error) { return vm.Pro
 type HCSBackend struct {
 	cfg       HCSConfig
 	imageDirs [numImages]string
+	stateDir  string
 	api       hcsAPI
 
 	mu     sync.Mutex
@@ -234,7 +238,26 @@ func NewHCSBackend(cfg HCSConfig) (*HCSBackend, error) {
 	if api == nil {
 		api = hcsCalls{}
 	}
-	return &HCSBackend{cfg: cfg, imageDirs: dirs, api: api, owners: make(map[VMKey]*ownerSlot), names: make(map[string]bool)}, nil
+	return &HCSBackend{cfg: cfg, imageDirs: dirs, api: api, stateDir: cfg.StateDir, owners: make(map[VMKey]*ownerSlot), names: make(map[string]bool)}, nil
+}
+
+// StateDir returns the state directory currently used by this backend.
+func (b *HCSBackend) StateDir() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.stateDir
+}
+
+func (b *HCSBackend) stateDirCurrent() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.stateDir
+}
+
+func (b *HCSBackend) setStateDir(dir string) {
+	b.mu.Lock()
+	b.stateDir = dir
+	b.mu.Unlock()
 }
 
 // OwnerTag is the HCS Owner of sid's VMs.
@@ -529,7 +552,16 @@ func (b *HCSBackend) Start(ctx context.Context, spec VMSpec) (VMStatus, error) {
 		return VMStatus{}, err
 	}
 	v.name = vmNamePrefix + randomHex(8)
-	rid, mask, err := b.api.Probe(b.cfg.StateDir, v.name)
+	rid, mask, err := b.api.Probe(b.stateDirCurrent(), v.name)
+	if err != nil && b.cfg.NewStateDir != nil && (errors.Is(err, windows.ERROR_PATH_NOT_FOUND) || errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || os.IsNotExist(err)) {
+		dir, createErr := b.cfg.NewStateDir()
+		if createErr != nil {
+			return VMStatus{}, fmt.Errorf("broker: recreate the missing state directory: %w", createErr)
+		}
+		b.setStateDir(dir)
+		b.cfg.Logf("broker: recreated the missing state directory at %s", dir)
+		rid, mask, err = b.api.Probe(dir, v.name)
+	}
 	if err != nil {
 		return VMStatus{}, fmt.Errorf("broker: learn the VM's account: %w", err)
 	}

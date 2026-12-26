@@ -36,7 +36,9 @@ type fakeHCS struct {
 	// wrongRID makes created systems report another runtime id than Probe.
 	wrongRID bool
 	// onCreate, if set, runs at Create with the VM document, as HCS opening the disks.
-	onCreate func(cfg *vm.Config)
+	onCreate         func(cfg *vm.Config)
+	probeMissingOnce bool
+	probeCalls       int
 }
 
 func newFakeHCS() *fakeHCS {
@@ -78,8 +80,15 @@ func (f *fakeHCS) Open(id string) (hcsSystem, error) {
 func (f *fakeHCS) List() ([]vm.Summary, error) { return f.list, nil }
 
 func (f *fakeHCS) Probe(dir, id string) (guid.GUID, uint32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.probeCalls++
+	if f.probeMissingOnce {
+		f.probeMissingOnce = false
+		return guid.GUID{}, 0, os.ErrNotExist
+	}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		return guid.GUID{}, 0, errors.New("probe: no state directory")
+		return guid.GUID{}, 0, os.ErrNotExist
 	}
 	return f.ridFor(id), windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE, nil
 }
@@ -632,5 +641,27 @@ func TestHCSBackendSweepOwnTagOnly(t *testing.T) {
 	}
 	if s := f.api.systems["hyperbutler-broker-01"]; s == nil || !s.terminated {
 		t.Fatal("the user's own untracked VM was not terminated")
+	}
+}
+
+func TestHCSBackendRecreatesMissingStateDir(t *testing.T) {
+	f := newHCSFixture(t, true)
+	oldDir := f.be.StateDir()
+	newDir := t.TempDir()
+	f.be.cfg.NewStateDir = func() (string, error) { return newDir, nil }
+	f.api.probeMissingOnce = true
+
+	st, err := f.be.Start(context.Background(), f.spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Running {
+		t.Fatalf("unexpected status %+v", st)
+	}
+	if f.api.probeCalls != 2 {
+		t.Fatalf("Probe called %d times, want 2", f.api.probeCalls)
+	}
+	if got := f.be.StateDir(); got != newDir {
+		t.Fatalf("state directory = %q, want %q (old %q)", got, newDir, oldDir)
 	}
 }
