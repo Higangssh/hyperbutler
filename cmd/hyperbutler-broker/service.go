@@ -231,12 +231,20 @@ func startService(f serviceFlags, log serviceLog) (_ broker.ServiceInstance, err
 			return nil, fmt.Errorf("create the state directory in %s as %s: %w", base, self.User.Sid, err)
 		}
 		cleanup = append(cleanup, func() { _ = os.RemoveAll(state) })
-		hb, err := broker.NewHCSBackend(broker.HCSConfig{StateDir: state, AllowUnpinned: f.allowUnpinned, Logf: log.Infof})
+		hb, err := broker.NewHCSBackend(broker.HCSConfig{
+			StateDir: state,
+			NewStateDir: func() (string, error) {
+				return privateDir(base, self.User.Sid.String())
+			},
+			AllowUnpinned: f.allowUnpinned,
+			Logf:          log.Infof,
+		})
 		if err != nil {
 			return nil, err
 		}
 		// Runs before the state directory is removed (cleanup runs in reverse).
 		cleanup = append(cleanup, func() { _ = hb.Close() })
+		cleanup = append(cleanup, func() { _ = os.RemoveAll(hb.StateDir()) })
 		// The service is every user's broker, so it sweeps every user's broker VMs: a
 		// crashed service left them, and no one else may run them as SYSTEM.
 		sweep = func() int { return hb.Sweep("") }
