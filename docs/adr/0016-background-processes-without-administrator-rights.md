@@ -1,6 +1,6 @@
 # 0016. Background processes without administrator rights
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-26
 - Requirements: REQ-PLAT-003, REQ-PLAT-009
 
@@ -78,6 +78,20 @@ both.
    developer's foreground tool that is not in a release.
 6. **If the token's type cannot be read, an administrator without UAC is taken for elevated.**
    Rejected: a wrong guess there costs rights, and the other way round it would give them.
+
+## Checked from an administrator's terminal
+
+2026-12-27, Windows 11 Home, a terminal opened with "Run as administrator", the broker service of
+v0.5.0-rc.1:
+
+- `TestLowered` passed with an elevated parent.
+- The engine and the sandbox manager that the terminal started had Administrators for denying only,
+  5 privileges and medium integrity, read from an ordinary process.
+- From an ordinary terminal, `docker run`, a bind mount, `restart` and `stop` worked, and a bind
+  mount of `C:\Windows\Temp` was refused with "Access is denied".
+- Not checked there: a whole sandbox task. The manager was in a job object of the program that had
+  opened the terminal, and a detached task refuses that. A task passed with a build that gives up
+  the rights always, from an ordinary terminal.
 
 ## Consequences
 
