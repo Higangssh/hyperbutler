@@ -86,7 +86,8 @@ hyperbutler stop      # orderly guest shutdown
 ```
 
 The engine runs in the background until `hyperbutler stop` or sign-out; closing the terminal
-does not stop it. `stop`, `restart`, `config daemon apply` and a `config set ... --apply`
+does not stop it. Started from an administrator's terminal, it still runs without administrator
+rights, so a bind mount cannot reach a folder that only an administrator can open. `stop`, `restart`, `config daemon apply` and a `config set ... --apply`
 that restarts dockerd or the VM first list the running containers that stop, and which
 come back afterwards: those with `--restart always` or `unless-stopped`. `on-failure`
 brings one back only if it stops with an error (a container killed because it ignored

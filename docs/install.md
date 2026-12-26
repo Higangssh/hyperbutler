@@ -34,11 +34,12 @@ cannot be used (disabled, failing, not answering, another program on its pipe, t
 makes the start fail with the reason and a pointer to `hyperbutler doctor` (the window
 shows HB-VM-005 to HB-VM-008); it never quietly runs the VM another way. Only when no
 service is installed does start run the VM in its own process, which needs Hyper-V
-Administrators or an elevated shell; it says so in the engine log, and in the terminal
-when the account has neither. `--backend broker` also fails without a service,
+Administrators (an elevated shell is not enough: the engine runs without its rights, [ADR
+0016](adr/0016-background-processes-without-administrator-rights.md)); it says so in the engine
+log, and in the terminal when the account is not a member. `--backend broker` also fails without a service,
 `--backend hcs` (developer mode) never uses it. A sign-in that is not interactive (ssh,
 a batch task), which the service does not serve, runs the VM itself with a warning when
-the account may use HCS (Hyper-V Administrators, or elevated), and otherwise fails,
+the account may use HCS (Hyper-V Administrators), and otherwise fails,
 saying to start hyperbutler from the desktop.
 
 The installer never touches your data. Images, containers and volumes stay in

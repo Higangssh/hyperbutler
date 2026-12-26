@@ -388,7 +388,8 @@ The Host Compute Service (HCS) refused access.
 This start ran the VM in hyperbutler's own process: the hyperbutler broker service is
 not installed, or the start asked for that (--backend hcs, or --image-dir with a guest
 image of your own, which the service does not boot). Then HCS needs your account in the
-local "Hyper-V Administrators" group, or an elevated shell.
+local "Hyper-V Administrators" group. An administrator's terminal is not enough: the
+engine runs without its rights.
 
 Without the service: install hyperbutler with its installer (the .msi of the release),
 which installs it; the service starts the VM for you without any group membership.

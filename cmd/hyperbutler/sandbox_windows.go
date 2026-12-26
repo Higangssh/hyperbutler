@@ -264,7 +264,12 @@ func spawnSandboxManager(in *install) error {
 			flags |= createBreakawayFromJob
 		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
+		var lowered func()
+		if lowered, err = lowerRights(cmd); err != nil {
+			break
+		}
 		err = cmd.Start()
+		lowered()
 		if err == nil {
 			return cmd.Process.Release()
 		}
@@ -461,6 +466,9 @@ func runSandboxManager(in *install, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if elevated() {
+		return fmt.Errorf("sandbox manager: %w", errElevated)
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	manifest := os.Getenv("HYPERBUTLER_SANDBOX_IMAGE")
 	custom := manifest != ""
@@ -476,7 +484,7 @@ func runSandboxManager(in *install, args []string) error {
 		return err
 	}
 	if choice.note != "" {
-		log.Warn("not using the broker service; sessions run from this process (needs Hyper-V Administrators or elevation)", "reason", choice.note)
+		log.Warn("not using the broker service; sessions run from this process (needs Hyper-V Administrators)", "reason", choice.note)
 	}
 	if err := engine.MkdirPrivate(in.sandboxDir()); err != nil {
 		return err

@@ -91,8 +91,8 @@ func brokerVersion(pipe string) (uint8, string, error) {
 // pipe name. hyperbutler start boots through the service when it is installed (starting
 // it when it is stopped) and in its own process otherwise (ADR 0004, Installer (M4)),
 // so only a service start cannot use is a failure: one with an older protocol. Without
-// the service, a user who cannot use HCS directly (not in Hyper-V Administrators, not
-// elevated) gets a warning: start runs the VM itself and HCS refuses it.
+// the service, a user who cannot use HCS directly (not in Hyper-V
+// Administrators) gets a warning: start runs the VM itself and HCS refuses it.
 func brokerCheck(p brokerProbe) DoctorCheck {
 	pipe := broker.ServicePipe
 	c := DoctorCheck{ID: "broker", Args: msgArgs("service", broker.ServiceName, "pipe", pipe)}
@@ -141,12 +141,12 @@ func brokerCheck(p brokerProbe) DoctorCheck {
 		return squatted()
 	case !st.Installed && p.hcsAccess != nil && !p.hcsAccess():
 		c.Status = doctorWarn
-		c.Summary = "the broker service is not installed, and your account cannot use HCS itself (not in Hyper-V Administrators, not elevated), so hyperbutler start cannot start the VM"
+		c.Summary = "the broker service is not installed, and your account cannot use HCS itself (not in Hyper-V Administrators), so hyperbutler start cannot start the VM"
 		c.Fix = "Install hyperbutler with its installer (the .msi of the release): it installs the broker service, and then no group membership is needed (docs/install.md)."
 		c.Msg, c.FixMsg = "doctor.broker.absentNoAccess", "doctor.fix.brokerInstall"
 		return c
 	case !st.Installed:
-		c.Status, c.Summary = doctorInfo, "the broker service is not installed; hyperbutler start runs the VM in its own process (Hyper-V Administrators or elevation)"
+		c.Status, c.Summary = doctorInfo, "the broker service is not installed; hyperbutler start runs the VM in its own process (Hyper-V Administrators)"
 		c.Msg = "doctor.broker.absent"
 		return c
 	case st.State == svc.Stopped && p.exists(pipe):

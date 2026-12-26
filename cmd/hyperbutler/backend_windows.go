@@ -103,11 +103,11 @@ func chooseBackend(backend, brokerPipe string, customImage bool, p serviceProbe,
 		return backendChoice{note: err.Error()}, nil
 	case errors.Is(err, errNotInteractive) && backend == backendAuto && p.hcsAccess != nil && p.hcsAccess():
 		// The service cannot serve this sign-in, but the account may call HCS itself
-		// (Hyper-V Administrators, or elevated), as before the broker: say so and do that.
+		// (Hyper-V Administrators), as before the broker: say so and do that.
 		return backendChoice{note: err.Error(), warn: true}, nil
 	}
 	return backendChoice{}, &brokerStartError{code: engine.CodeBrokerUnavailable,
-		err: fmt.Errorf("%w: %w; hyperbutler doctor checks it (--backend hcs runs the VM without it, which needs Hyper-V Administrators or elevation)", errNoBrokerService, err)}
+		err: fmt.Errorf("%w: %w; hyperbutler doctor checks it (--backend hcs runs the VM without it, which needs Hyper-V Administrators)", errNoBrokerService, err)}
 }
 
 // startHint is what serviceUsable says when this user could not start the service: the
@@ -149,10 +149,11 @@ func customImageDir(dir string) bool {
 	return err != nil || !engine.SamePath(abs, defaultImageDir())
 }
 
-// canUseHCS reports whether this process may call HCS itself: elevated, or in Hyper-V
-// Administrators.
+// canUseHCS reports whether what this process starts may call HCS itself: in Hyper-V
+// Administrators, or with administrator rights where UAC is off. An elevated terminal does not
+// count, as the engine does not get its rights (package ordinary).
 func canUseHCS() bool {
-	if windows.GetCurrentProcessToken().IsElevated() {
+	if windows.GetCurrentProcessToken().IsElevated() && !elevated() {
 		return true
 	}
 	member, err := inHyperVAdmins()

@@ -473,3 +473,6 @@ after leaving a session you do not trust.
 Files you `--include`, variables you `--env` and everything in the project are the agent's to
 read, and with an open network, to send. A key that you attach with `--credential` is not: the agent
 can use it while the session runs, and never sees it.
+
+Sessions run without administrator rights on your side too, also from an administrator's terminal: a
+project that only an administrator can open cannot be copied in, and `apply` cannot write there.

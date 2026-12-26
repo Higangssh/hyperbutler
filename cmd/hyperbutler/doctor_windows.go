@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"golang.org/x/sys/windows"
-
 	"github.com/Higangssh/hyperbutler/guest/image"
 	"github.com/Higangssh/hyperbutler/internal/engine"
 	"github.com/Higangssh/hyperbutler/internal/engine/dockerctx"
@@ -118,8 +116,7 @@ func runDoctor(in *install) DoctorJSON {
 	}
 	member, merr := inHyperVAdmins()
 	if merr == nil {
-		elevated := windows.GetCurrentProcessToken().IsElevated()
-		add(hypervAdminsCheck(member, !member && engine.HyperVAdminsSignInPending(), viaBroker || elevated))
+		add(hypervAdminsCheck(member, !member && engine.HyperVAdminsSignInPending(), viaBroker || canUseHCS()))
 	}
 
 	if c, ok := installerSetupCheck(); ok {
@@ -175,15 +172,15 @@ func runDoctor(in *install) DoctorJSON {
 
 // hypervAdminsCheck reports the Hyper-V Administrators membership of this sign-in's
 // token (member), and pending when the account is a member that this sign-in predates.
-// notNeeded says that start does not need it: the broker service runs, or this process
-// is elevated. Then a missing membership is a note, not a failure.
+// notNeeded says that start does not need it: the broker service runs, or UAC is off
+// and this account is an administrator. Then a missing membership is a note, not a failure.
 func hypervAdminsCheck(member, pending, notNeeded bool) DoctorCheck {
 	switch {
 	case member:
 		return DoctorCheck{ID: "hyperv-admins", Status: doctorOK, Summary: "your sign-in token is a member of Hyper-V Administrators", Msg: "doctor.hyperv-admins.ok"}
 	case notNeeded:
 		return DoctorCheck{ID: "hyperv-admins", Status: doctorInfo,
-			Summary: "your account is not in Hyper-V Administrators, and need not be: hyperbutler start goes through the broker service (or this shell is elevated)",
+			Summary: "your account is not in Hyper-V Administrators, and need not be: hyperbutler start goes through the broker service (or your account is an administrator with UAC off)",
 			Msg:     "doctor.hyperv-admins.notNeeded"}
 	case pending:
 		return DoctorCheck{ID: "hyperv-admins", Status: doctorFail,

@@ -152,7 +152,7 @@ type engineImage struct {
 //   - auto, the default: through the HCS access broker service when it is installed
 //     (started first if it is stopped), else in the engine process;
 //   - broker: through the broker service only, and an error without it;
-//   - hcs: in the engine process, which needs Hyper-V Administrators or elevation
+//   - hcs: in the engine process, which needs Hyper-V Administrators
 //     (developer mode, option A).
 //
 // --broker PIPE (developer mode) boots through a broker on another pipe, such as a
