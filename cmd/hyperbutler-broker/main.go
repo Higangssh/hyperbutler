@@ -134,16 +134,8 @@ func run(o options) error {
 	var backend broker.Backend = broker.NewFakeBackend()
 	what := "fake backend"
 	if o.hcs {
-		state, err := privateDir(os.TempDir(), user)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = os.RemoveAll(state) }()
 		hb, err := broker.NewHCSBackend(broker.HCSConfig{
-			StateDir: state,
-			NewStateDir: func() (string, error) {
-				return privateDir(os.TempDir(), user)
-			},
+			NewStateDir:   func() (string, error) { return privateDir(os.TempDir(), user) },
 			AllowUnpinned: o.allowUnpinned,
 			Logf:          log.Printf,
 		})
@@ -152,7 +144,6 @@ func run(o options) error {
 		}
 		// Runs after the server and the listener are closed, whose leases end first.
 		defer func() { _ = hb.Close() }()
-		defer func() { _ = os.RemoveAll(hb.StateDir()) }()
 		// In the foreground the broker serves its own user only, so it sweeps only that
 		// user's VMs; another user's broker may run theirs.
 		if n := hb.Sweep(broker.OwnerTag(user)); n > 0 {

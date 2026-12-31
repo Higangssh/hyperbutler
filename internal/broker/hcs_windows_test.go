@@ -36,9 +36,10 @@ type fakeHCS struct {
 	// wrongRID makes created systems report another runtime id than Probe.
 	wrongRID bool
 	// onCreate, if set, runs at Create with the VM document, as HCS opening the disks.
-	onCreate         func(cfg *vm.Config)
-	probeMissingOnce bool
-	probeCalls       int
+	onCreate func(cfg *vm.Config)
+	// probed is the directories Probe was given; probeErr makes it fail in one.
+	probed   []string
+	probeErr error
 }
 
 func newFakeHCS() *fakeHCS {
@@ -82,13 +83,15 @@ func (f *fakeHCS) List() ([]vm.Summary, error) { return f.list, nil }
 func (f *fakeHCS) Probe(dir, id string) (guid.GUID, uint32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.probeCalls++
-	if f.probeMissingOnce {
-		f.probeMissingOnce = false
-		return guid.GUID{}, 0, os.ErrNotExist
-	}
+	f.probed = append(f.probed, dir)
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		return guid.GUID{}, 0, os.ErrNotExist
+		return guid.GUID{}, 0, errors.New("probe: no state directory")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "probe"), nil, 0o600); err != nil {
+		return guid.GUID{}, 0, err
+	}
+	if f.probeErr != nil {
+		return guid.GUID{}, 0, f.probeErr
 	}
 	return f.ridFor(id), windows.FILE_GENERIC_READ | windows.FILE_GENERIC_WRITE, nil
 }
@@ -187,13 +190,19 @@ type hcsFixture struct {
 	image   string
 }
 
+// tempStateDirs is a NewStateDir for tests.
+func tempStateDirs(t *testing.T) func() (string, error) {
+	base := t.TempDir()
+	return func() (string, error) { return os.MkdirTemp(base, "state") }
+}
+
 func newHCSFixture(t *testing.T, allowUnpinned bool) *hcsFixture {
 	t.Helper()
 	f := &hcsFixture{api: newFakeHCS(), sid: currentSID(t), image: writeBrokerImage(t)}
 	dir := goodDir(t)
 	f.disk = writeDisk(t, dir)
 	f.dataDir = &DataDir{h: dataDirHandle(t, dir)}
-	be, err := NewHCSBackend(HCSConfig{StateDir: t.TempDir(), AllowUnpinned: allowUnpinned, Logf: t.Logf, imageDir: f.image, api: f.api})
+	be, err := NewHCSBackend(HCSConfig{NewStateDir: tempStateDirs(t), AllowUnpinned: allowUnpinned, Logf: t.Logf, imageDir: f.image, api: f.api})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,24 +653,50 @@ func TestHCSBackendSweepOwnTagOnly(t *testing.T) {
 	}
 }
 
-func TestHCSBackendRecreatesMissingStateDir(t *testing.T) {
+// Issue 19: a state directory can go away while the broker runs, so no start may lean on
+// one made before it. Each start gets a new one, and none is left, whether it worked or not.
+func TestHCSBackendStateDirPerStart(t *testing.T) {
 	f := newHCSFixture(t, true)
-	oldDir := f.be.StateDir()
-	newDir := t.TempDir()
-	f.be.cfg.NewStateDir = func() (string, error) { return newDir, nil }
-	f.api.probeMissingOnce = true
+	base := t.TempDir()
+	f.be.cfg.NewStateDir = func() (string, error) { return os.MkdirTemp(base, "state") }
 
-	st, err := f.be.Start(context.Background(), f.spec())
-	if err != nil {
-		t.Fatal(err)
+	for i := range 2 {
+		if _, err := f.be.Start(context.Background(), f.spec()); err != nil {
+			t.Fatalf("start %d: %v", i+1, err)
+		}
+		if left, err := os.ReadDir(base); err != nil || len(left) != 0 {
+			t.Fatalf("start %d left %v (%v)", i+1, left, err)
+		}
+		if err := f.be.Stop(context.Background(), VMKey{Owner: f.sid}, true); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if !st.Running {
-		t.Fatalf("unexpected status %+v", st)
+	if len(f.api.probed) != 2 || f.api.probed[0] == f.api.probed[1] {
+		t.Fatalf("probed in %v, want two directories", f.api.probed)
 	}
-	if f.api.probeCalls != 2 {
-		t.Fatalf("Probe called %d times, want 2", f.api.probeCalls)
+
+	f.api.probeErr = errors.New("no account")
+	if _, err := f.be.Start(context.Background(), f.spec()); !errors.Is(err, f.api.probeErr) {
+		t.Fatalf("start with a failing probe: %v", err)
 	}
-	if got := f.be.StateDir(); got != newDir {
-		t.Fatalf("state directory = %q, want %q (old %q)", got, newDir, oldDir)
+	if left, err := os.ReadDir(base); err != nil || len(left) != 0 {
+		t.Fatalf("the failed start left %v (%v)", left, err)
+	}
+
+	f.be.cfg.NewStateDir = func() (string, error) { return "", os.ErrPermission }
+	if _, err := f.be.Start(context.Background(), f.spec()); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("start without a state directory: %v", err)
+	}
+}
+
+// A broker that cannot make a state directory fails when it starts.
+func TestNewHCSBackendNeedsStateDir(t *testing.T) {
+	for name, newDir := range map[string]func() (string, error){
+		"none":   nil,
+		"failed": func() (string, error) { return "", os.ErrPermission },
+	} {
+		if _, err := NewHCSBackend(HCSConfig{NewStateDir: newDir, imageDir: t.TempDir(), api: newFakeHCS()}); err == nil {
+			t.Errorf("%s: no error", name)
+		}
 	}
 }

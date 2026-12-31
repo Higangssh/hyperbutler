@@ -213,8 +213,8 @@ func startService(f serviceFlags, log serviceLog) (_ broker.ServiceInstance, err
 		if err != nil {
 			return nil, err
 		}
-		// The state directory's DACL admits the service account only. Those of runs that
-		// ended without a stop (a crash, the stop limit) go first.
+		// A state directory's DACL admits the service account only. Those of runs that
+		// ended in the middle of a VM start go first.
 		// As SYSTEM, in SystemTemp; as a service account (ADR 0004 option C, the M5
 		// spike), which may not write there, in its own %TEMP%.
 		base := os.TempDir()
@@ -226,15 +226,13 @@ func startService(f serviceFlags, log serviceLog) (_ broker.ServiceInstance, err
 				removeStaleStateDirs(base, self.User.Sid, log.Infof)
 			}
 		}
-		state, err := privateDir(base, self.User.Sid.String())
-		if err != nil {
-			return nil, fmt.Errorf("create the state directory in %s as %s: %w", base, self.User.Sid, err)
-		}
-		cleanup = append(cleanup, func() { _ = os.RemoveAll(state) })
 		hb, err := broker.NewHCSBackend(broker.HCSConfig{
-			StateDir: state,
 			NewStateDir: func() (string, error) {
-				return privateDir(base, self.User.Sid.String())
+				dir, err := privateDir(base, self.User.Sid.String())
+				if err != nil {
+					return "", fmt.Errorf("in %s as %s: %w", base, self.User.Sid, err)
+				}
+				return dir, nil
 			},
 			AllowUnpinned: f.allowUnpinned,
 			Logf:          log.Infof,
@@ -242,9 +240,7 @@ func startService(f serviceFlags, log serviceLog) (_ broker.ServiceInstance, err
 		if err != nil {
 			return nil, err
 		}
-		// Runs before the state directory is removed (cleanup runs in reverse).
 		cleanup = append(cleanup, func() { _ = hb.Close() })
-		cleanup = append(cleanup, func() { _ = os.RemoveAll(hb.StateDir()) })
 		// The service is every user's broker, so it sweeps every user's broker VMs: a
 		// crashed service left them, and no one else may run them as SYSTEM.
 		sweep = func() int { return hb.Sweep("") }

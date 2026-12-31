@@ -16,6 +16,7 @@ import (
 
 func setOwnsConsole(t *testing.T, own bool) {
 	t.Helper()
+	t.Setenv(noLauncherEnv, "") // a developer's shell may have it set (docs/development.md)
 	prev, prevGUI := ownsConsole, launcherGUI
 	ownsConsole = func() bool { return own }
 	// The console launcher's tests: as on a machine without the WebView2 Runtime.

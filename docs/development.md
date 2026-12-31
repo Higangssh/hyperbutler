@@ -70,10 +70,9 @@ CI (`.github/workflows/guest-image.yml` and `sandbox-image.yml`).
 ## Run the checks locally
 
 ```powershell
-Remove-Item Env:HYPERBUTLER_NO_LAUNCHER
 go vet ./...
 gofmt -l .
-go test -race ./... -timeout 20m
+go test -race -timeout 20m ./...   # the limit is per package; on a slow PC the default 10m can pass
 golangci-lint config verify
 golangci-lint run ./...
 golangci-lint fmt --diff ./...

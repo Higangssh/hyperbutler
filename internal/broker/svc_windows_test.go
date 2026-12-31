@@ -532,7 +532,7 @@ func TestEventLogStatusUnlimited(t *testing.T) {
 func TestStartServiceSweepsAfterPipe(t *testing.T) {
 	api := newFakeHCS()
 	api.list = []vm.Summary{{ID: "hyperbutler-broker-left", Owner: OwnerTag("S-1-5-21-1-2-3-1001"), State: "Running"}}
-	be, err := NewHCSBackend(HCSConfig{StateDir: t.TempDir(), Logf: t.Logf, imageDir: t.TempDir(), api: api})
+	be, err := NewHCSBackend(HCSConfig{NewStateDir: tempStateDirs(t), Logf: t.Logf, imageDir: t.TempDir(), api: api})
 	if err != nil {
 		t.Fatal(err)
 	}
