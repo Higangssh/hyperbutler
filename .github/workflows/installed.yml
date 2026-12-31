@@ -1,0 +1,105 @@
+# Installs a published release from its MSIs on a clean Windows machine and uses it:
+# docker, Compose, an agent sandbox task and the MCP server (bench/installed). The runner's
+# shell has administrator rights, so this is also the test that background processes
+# started from such a shell do not keep them (ADR 0016).
+#
+# It needs a runner that can start a Hyper-V VM; the first step says if this one cannot.
+name: Installed release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to test
+        required: true
+        type: string
+  push:
+    branches: ["ci/installed**"] # to try a change to this workflow
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  TAG: ${{ inputs.tag || 'v0.5.0-rc.2' }}
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  installed:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: What this machine can do
+        run: |
+          $c = Get-CimInstance Win32_ComputerSystem
+          $p = Get-CimInstance Win32_Processor | Select-Object -First 1
+          "$((Get-CimInstance Win32_OperatingSystem).Caption), $($p.Name), $($c.NumberOfLogicalProcessors) CPUs, $([math]::Round($c.TotalPhysicalMemory / 1GB)) GiB"
+          "hypervisor present: $($c.HypervisorPresent); virtualization in firmware: $($p.VirtualizationFirmwareEnabled); SLAT: $($p.SecondLevelAddressTranslationExtensions)"
+          foreach ($f in 'VirtualMachinePlatform', 'HypervisorPlatform', 'Microsoft-Hyper-V', 'Microsoft-Windows-Subsystem-Linux', 'Containers') {
+            "$f`: $((Get-WindowsOptionalFeature -Online -FeatureName $f -ErrorAction SilentlyContinue).State)"
+          }
+          Get-Service vmcompute, vmms, docker -ErrorAction SilentlyContinue | Format-Table Name, Status
+          "hypervisorlaunchtype: $(bcdedit /enum '{current}' | Select-String hypervisorlaunchtype)"
+
+      - name: Download and check the MSIs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') { throw "not a release tag: $env:TAG" }
+          New-Item -ItemType Directory msi | Out-Null
+          gh release download $env:TAG --repo $env:GITHUB_REPOSITORY --dir msi --pattern '*.msi' --pattern SHA256SUMS
+          if ($LASTEXITCODE -ne 0) { throw 'the download failed' }
+          $sums = Get-Content msi/SHA256SUMS
+          foreach ($f in Get-ChildItem msi/*.msi) {
+            $h = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
+            if (-not ($sums | Where-Object { $_ -match "^$h\s+\*?$([regex]::Escape($f.Name))$" })) { throw "$($f.Name): not the hash in SHA256SUMS" }
+            "$($f.Name): $h"
+          }
+
+      - name: Install
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = (Resolve-Path msi).Path
+          foreach ($f in "hyperbutler-$env:TAG-windows-amd64.msi", "hyperbutler-$env:TAG-sandbox-windows-amd64.msi") {
+            $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/i', "$dir\$f", '/qn', '/norestart', '/l*v', "$dir\$f.log"
+            "$f`: exit code $($p.ExitCode)"
+            if ($p.ExitCode -notin 0, 3010) { Get-Content "$dir\$f.log" -Tail 60; throw 'the installation failed' }
+            if ($p.ExitCode -eq 3010) { '::warning::the installer asks for a restart, which a runner cannot do' }
+          }
+          Get-Service hyperbutler-broker | Format-Table Name, Status, StartType
+
+      - name: Use it
+        run: ./bench/installed/run.ps1 -Work "$env:USERPROFILE\hb-installed"
+
+      - name: What the services said
+        if: failure()
+        run: |
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'hyperbutler-broker' } -MaxEvents 40 -ErrorAction SilentlyContinue | Format-List TimeCreated, LevelDisplayName, Message
+          Get-WinEvent -LogName Microsoft-Windows-Hyper-V-Compute-Admin -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+          Get-ChildItem "$env:USERPROFILE\hb-installed" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.FullName)"; Get-Content $_ -Tail 40 }
+
+      - name: Uninstall
+        if: always()
+        run: |
+          $dir = (Resolve-Path msi).Path
+          foreach ($f in "hyperbutler-$env:TAG-sandbox-windows-amd64.msi", "hyperbutler-$env:TAG-windows-amd64.msi") {
+            $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/x', "$dir\$f", '/qn', '/norestart'
+            "$f`: exit code $($p.ExitCode)"
+            if ($p.ExitCode -notin 0, 3010) { $bad = $true }
+          }
+          if (Get-Service hyperbutler-broker -ErrorAction SilentlyContinue) { 'the service is still there'; $bad = $true }
+          if (Test-Path 'C:\Program Files\hyperbutler') { 'files are left:'; Get-ChildItem 'C:\Program Files\hyperbutler' -Recurse | Select-Object -First 20; $bad = $true }
+          if ($bad) { exit 1 }
