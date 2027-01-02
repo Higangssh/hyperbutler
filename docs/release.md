@@ -60,6 +60,7 @@ release here.
 | v0.4.0-rc.3 | 148.5 MB | release run (148,517,901 bytes; MSI 148,505,132 bytes; 272,548,007 bytes unpacked). 1.5 MB under the limit |
 | v0.4.0 | 148.5 MB | release run (148,516,111 bytes; MSI 148,501,036 bytes; 272,559,231 bytes unpacked) |
 | v0.5.0-rc.1 | 149.0 MB | release run (149,005,688 bytes; MSI 149,959,224 bytes; 273,648,745 bytes unpacked) |
+| v0.5.0-rc.2 | 149.0 MB | release run (149,010,341 bytes; MSI 149,975,608 bytes; 273,660,009 bytes unpacked) |
 
 The sandbox image's MSI is a separate download, so REQ-UX-002 does not apply; the release's limit
 is 1 GiB (`build-sandbox-msi.ps1`, `sandboxmsi.MaxPinBytes`). Record it here too. On a machine it
@@ -74,6 +75,7 @@ takes the image files plus the MSI again, which Windows Installer keeps in `C:\W
 | v0.4.0-rc.3 | 271.6 MB (271,609,856 bytes) | 442,502,000 bytes unpacked, of which `system.vhd` 428,868,096 | release run, on linux-virt 6.18.70 |
 | v0.4.0 | 271.6 MB (271,609,856 bytes) | 442,501,995 bytes unpacked | release run |
 | v0.5.0-rc.1 | 271.6 MB (271,638,528 bytes) | `system.vhd` 428,868,096 bytes | release run, on linux-virt 6.18.71 |
+| v0.5.0-rc.2 | 271.6 MB (271,638,528 bytes) | `system.vhd` 428,868,096 bytes | release run; the same system disk as rc.1 |
 
 The release is x64 only. Docker publishes no Windows arm64 docker CLI; since it is built
 from source here, an arm64 release would only need `GOARCH=arm64`, but the guest image is

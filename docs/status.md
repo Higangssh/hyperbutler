@@ -174,5 +174,13 @@ the MCP sandbox tools with a manager started from an ordinary terminal. Its 24 h
 private bytes: they rose in steps in the first 8 h and were flat for the last 16 h. It was
 accepted for v0.5.0 with that exception ([release.md](release.md)).
 
+v0.5.0-rc.2 (2026-12-27) is rc.1 with one fix: the engine and the sandbox manager no longer keep
+the administrator rights of the terminal that started them
+([ADR 0016](adr/0016-background-processes-without-administrator-rights.md)). Every earlier version
+does. Its kernel and system images are byte for byte those of rc.1, so the soak was not run again.
+Before publishing, its own files, unpacked from the MSIs and not installed, passed the same checks
+as rc.1's. Not tested yet: its MSIs installed, the MCP sandbox tools with a manager started from an
+ordinary terminal, and a whole sandbox task with one started from an administrator's terminal.
+
 Bind mounts from Windows paths work but are not yet fast for write-heavy trees: use a
 named volume for `node_modules`.
