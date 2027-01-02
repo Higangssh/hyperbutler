@@ -1,7 +1,5 @@
 # Installs a published release from its MSIs on a clean Windows machine and uses it:
-# docker, Compose, an agent sandbox task and the MCP server (bench/installed). The runner's
-# shell has administrator rights, so this is also the test that background processes
-# started from such a shell do not keep them (ADR 0016).
+# docker, Compose, an agent sandbox task and the MCP server (bench/installed).
 #
 # It needs a runner that can start a Hyper-V VM; the first step says if this one cannot.
 name: Installed release
@@ -52,6 +50,10 @@ jobs:
           }
           Get-Service vmcompute, vmms, docker -ErrorAction SilentlyContinue | Format-Table Name, Status
           "hypervisorlaunchtype: $(bcdedit /enum '{current}' | Select-String hypervisorlaunchtype)"
+          Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System | Format-List EnableLUA, FilterAdministratorToken, ConsentPromptBehaviorAdmin
+          whoami /groups /fo csv | ConvertFrom-Csv | Format-Table 'Group Name', SID, Attributes -AutoSize
+          query user
+          exit 0
 
       - name: Download and check the MSIs
         env:
@@ -81,8 +83,38 @@ jobs:
           }
           Get-Service hyperbutler-broker | Format-Table Name, Status, StartType
 
+      # The image has a docker-compose.exe and no buildx, and then hyperbutler does not offer its
+      # own plugins (docs/usage.md). Most PCs without another Docker have neither.
+      - name: Take the image's own compose plugin away
+        run: |
+          $f = "$env:ProgramFiles\Docker\cli-plugins\docker-compose.exe"
+          if (Test-Path $f) { Remove-Item $f; "removed $f" }
+
+      # A step runs in a job object of the runner that does not let processes go, and a detached
+      # sandbox task refuses to depend on one. A user's terminal has no such job, so the test
+      # runs as a scheduled task in the runner's desktop session.
       - name: Use it
-        run: ./bench/installed/run.ps1 -Work "$env:USERPROFILE\hb-installed"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = "$env:USERPROFILE\hb-installed"; $log = "$env:RUNNER_TEMP\use.log"; $code = "$env:RUNNER_TEMP\use.code"
+          function Quote($v) { "'" + ($v -replace "'", "''") + "'" }
+          @(
+            "`$env:Path = $(Quote $env:Path)"
+            "`$env:GOTOOLCHAIN = 'local'"
+            "Set-Location $(Quote $PWD.Path)"
+            "& powershell -NoProfile -ExecutionPolicy Bypass -File bench\installed\run.ps1 -Work $(Quote $work) *> $(Quote $log)"
+            "Set-Content $(Quote $code) `$LASTEXITCODE"
+          ) | Set-Content -Encoding utf8BOM "$env:RUNNER_TEMP\use.ps1"
+          $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$env:RUNNER_TEMP\use.ps1`""
+          $user = New-ScheduledTaskPrincipal -UserId (whoami) -LogonType Interactive -RunLevel Highest
+          Register-ScheduledTask hb-installed -Action $action -Principal $user | Out-Null
+          Start-ScheduledTask hb-installed
+          $end = (Get-Date).AddMinutes(25)
+          while (-not (Test-Path $code) -and (Get-Date) -lt $end) { Start-Sleep 3 }
+          if (Test-Path $log) { Get-Content $log }
+          if (-not (Test-Path $code)) { Get-ScheduledTaskInfo hb-installed | Format-List; throw 'the test did not end' }
+          Start-Sleep 1
+          exit [int](Get-Content $code -TotalCount 1)
 
       - name: What the services said
         if: failure()

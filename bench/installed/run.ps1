@@ -5,9 +5,11 @@
 #
 # It uses state, docker configuration and pipes of its own under -Work (default: a new
 # folder in the user profile), so it runs next to a hyperbutler in use. It needs the main
-# MSI and the sandbox MSI installed, git and Go. .github/workflows/installed.yml runs it on
-# a clean Windows machine, from an administrator's shell: the background processes must
-# then be without administrator rights (ADR 0016).
+# MSI and the sandbox MSI installed, git and Go, and no other docker-compose.exe in
+# "C:\Program Files\Docker\cli-plugins" (docs/usage.md). .github/workflows/installed.yml
+# runs it on a clean Windows machine. Started from an administrator's shell, the background
+# processes must be without administrator rights, except where UAC does not apply to the
+# account, as for the built-in Administrator (ADR 0016).
 #
 #  1. `hyperbutler start` through the broker service; `doctor`; bench/compat and
 #     bench/compose; a volume survives stop and start;
@@ -61,6 +63,7 @@ public static class HbToken {
     [DllImport("advapi32", SetLastError = true)] static extern bool OpenProcessToken(IntPtr p, uint access, out IntPtr token);
     [DllImport("advapi32", SetLastError = true)] static extern bool GetTokenInformation(IntPtr t, int cls, byte[] b, int len, out int used);
     public static bool Elevated; public static int Integrity;
+    public static int Type; // TokenElevationType: 1 without UAC, 2 and 3 the two halves of a UAC pair
     public static void Read(int pid) {
         IntPtr p = OpenProcess(0x1000, false, pid), t;
         if (p == IntPtr.Zero) throw new Win32Exception();
@@ -68,6 +71,8 @@ public static class HbToken {
         byte[] b = new byte[256]; int n;
         if (!GetTokenInformation(t, 20, b, 4, out n)) throw new Win32Exception(); // TokenElevation
         Elevated = BitConverter.ToInt32(b, 0) != 0;
+        if (!GetTokenInformation(t, 18, b, 4, out n)) throw new Win32Exception();
+        Type = BitConverter.ToInt32(b, 0);
         if (!GetTokenInformation(t, 25, b, b.Length, out n)) throw new Win32Exception(); // TokenIntegrityLevel
         Integrity = BitConverter.ToInt32(b, n - 4); // the SID's last part ends the buffer
         CloseHandle(t); CloseHandle(p);
@@ -75,7 +80,12 @@ public static class HbToken {
 }
 '@
 
+[HbToken]::Read($PID)
+$noUac = [HbToken]::Type -eq 1 -and [HbToken]::Elevated
+Write-Host "this shell: elevation type $([HbToken]::Type), elevated $([HbToken]::Elevated), integrity 0x$('{0:x}' -f [HbToken]::Integrity)"
+
 function Test-Rights([string]$what, [int]$id) {
+    if ($noUac) { Write-Host "SKIP  $what runs without administrator rights: UAC does not apply to this account"; return }
     [HbToken]::Read($id)
     Check "$what runs without administrator rights" (-not [HbToken]::Elevated -and [HbToken]::Integrity -eq 0x2000) `
         "elevated $([HbToken]::Elevated), integrity 0x$('{0:x}' -f [HbToken]::Integrity)"
