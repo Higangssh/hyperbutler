@@ -469,8 +469,10 @@ by handle work for it, and it started and stopped a VM. Both left no service beh
 - **Running.** `run` refuses unless the SCM started the process (`svc.IsWindowsService`).
   It reports StartPending, with a 60 s wait hint and a new checkpoint every 2 s, while it
   builds:
-  - the HCS backend; its state directory is created in `%SystemRoot%\SystemTemp` with a
-    DACL for SYSTEM only;
+  - the HCS backend; it creates a state directory in `%SystemRoot%\SystemTemp`, with a
+    DACL for SYSTEM only, for each VM start and removes it again. Up to v0.5.0-rc.2 one
+    directory served the broker's whole run, and on some PCs it was gone after a while:
+    then every start failed with error 10 until the service restarted (issue 19);
   - the server, for every caller the pipe admits;
   - `\\.\pipe\hyperbutler-broker` with 16 instances, `FILE_FLAG_FIRST_PIPE_INSTANCE` and
     the IU ACL above;

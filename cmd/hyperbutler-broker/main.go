@@ -134,12 +134,11 @@ func run(o options) error {
 	var backend broker.Backend = broker.NewFakeBackend()
 	what := "fake backend"
 	if o.hcs {
-		state, err := privateDir(os.TempDir(), user)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = os.RemoveAll(state) }()
-		hb, err := broker.NewHCSBackend(broker.HCSConfig{StateDir: state, AllowUnpinned: o.allowUnpinned, Logf: log.Printf})
+		hb, err := broker.NewHCSBackend(broker.HCSConfig{
+			NewStateDir:   func() (string, error) { return privateDir(os.TempDir(), user) },
+			AllowUnpinned: o.allowUnpinned,
+			Logf:          log.Printf,
+		})
 		if err != nil {
 			return err
 		}

@@ -62,9 +62,11 @@ const hcsSystemFileAccess = windows.FILE_GENERIC_READ
 
 // HCSConfig configures an HCSBackend.
 type HCSConfig struct {
-	// StateDir is a directory of the broker's own (created with a DACL for the broker's
-	// account only), where the runtime id probe creates its file.
-	StateDir string
+	// NewStateDir creates a directory of the broker's own (with a DACL for the broker's
+	// account only), where the runtime id probe creates its file. Every start makes one
+	// and removes it again: on some PCs a directory kept for the broker's lifetime was
+	// gone after a while, and every later start failed (issue 19).
+	NewStateDir func() (string, error)
 	// AllowUnpinned boots an image without the SHA-256 pin (a development build, which
 	// carries none). Without it an unpinned broker refuses every start.
 	AllowUnpinned bool
@@ -208,9 +210,15 @@ func NewHCSBackend(cfg HCSConfig) (*HCSBackend, error) {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
-	if !filepath.IsAbs(cfg.StateDir) {
-		return nil, errors.New("broker: the HCS backend needs a state directory")
+	if cfg.NewStateDir == nil {
+		return nil, errors.New("broker: the HCS backend needs a way to make a state directory")
 	}
+	// A broker that cannot make one says so when it starts, not at every VM start.
+	dir, err := cfg.NewStateDir()
+	if err != nil {
+		return nil, fmt.Errorf("broker: create a state directory: %w", err)
+	}
+	_ = os.RemoveAll(dir)
 	if cfg.openDisk == nil {
 		cfg.openDisk = openDataDisk
 	}
@@ -235,6 +243,20 @@ func NewHCSBackend(cfg HCSConfig) (*HCSBackend, error) {
 		api = hcsCalls{}
 	}
 	return &HCSBackend{cfg: cfg, imageDirs: dirs, api: api, owners: make(map[VMKey]*ownerSlot), names: make(map[string]bool)}, nil
+}
+
+// probe learns the account VM name will have, in a state directory of its own.
+func (b *HCSBackend) probe(name string) (guid.GUID, uint32, error) {
+	dir, err := b.cfg.NewStateDir()
+	if err != nil {
+		return guid.GUID{}, 0, fmt.Errorf("create a state directory: %w", err)
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			b.cfg.Logf("broker: remove the state directory: %v", err)
+		}
+	}()
+	return b.api.Probe(dir, name)
 }
 
 // OwnerTag is the HCS Owner of sid's VMs.
@@ -529,7 +551,7 @@ func (b *HCSBackend) Start(ctx context.Context, spec VMSpec) (VMStatus, error) {
 		return VMStatus{}, err
 	}
 	v.name = vmNamePrefix + randomHex(8)
-	rid, mask, err := b.api.Probe(b.cfg.StateDir, v.name)
+	rid, mask, err := b.probe(v.name)
 	if err != nil {
 		return VMStatus{}, fmt.Errorf("broker: learn the VM's account: %w", err)
 	}

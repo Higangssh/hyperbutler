@@ -59,7 +59,7 @@ func TestHCSPolicyGate(t *testing.T) {
 	if os.Getenv("HYPERBUTLER_TEST_BROKER_CONSOLE") == "1" {
 		console = fmt.Sprintf(`\\.\pipe\hyperbutler-broker-policy-test-%d-com1`, os.Getpid())
 	}
-	be, err := NewHCSBackend(HCSConfig{StateDir: t.TempDir(), AllowUnpinned: true, Logf: t.Logf, imageDir: imageDir, consolePipe: console})
+	be, err := NewHCSBackend(HCSConfig{NewStateDir: tempStateDirs(t), AllowUnpinned: true, Logf: t.Logf, imageDir: imageDir, consolePipe: console})
 	if err != nil {
 		t.Fatal(err)
 	}
