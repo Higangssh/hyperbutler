@@ -117,9 +117,9 @@ Raw CSVs and profiles go under `bench/results/`, which git ignores; record summa
 
 ## Where it runs
 
-The soak needs Hyper-V (HCS) and a booted guest. GitHub-hosted runners have no nested
-virtualization, so **CI does not run it**. The 24 h run that gates a release, and the
-shorter (about 1 h) run that gates main, run on self-hosted Windows hardware. CI runs the
+The soak needs Hyper-V (HCS) and a booted guest, and runs for longer than the 6 hours a job
+on a GitHub-hosted runner may take, so **CI does not run it**. The 24 h run that gates a
+release, and the shorter (about 1 h) run that gates main, run on our own Windows hardware. CI runs the
 unit and fuzz tests of the trend analysis and the sample parsers
 (`bench/internal/hostmon`), and every package's tests run under `goleak` (guardrail 1).
 

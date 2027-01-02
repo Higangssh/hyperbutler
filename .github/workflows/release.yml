@@ -2,7 +2,7 @@ name: Release
 
 # Runs only when a version tag is pushed. It builds everything from that tag on hosted
 # runners and leaves a DRAFT release: a maintainer publishes it by hand after the gates in
-# docs/release.md (soak, host-full, etc.), which hosted runners cannot run.
+# docs/release.md (soak, host-full, etc.), which do not run here.
 #
 #   guest-image  canonical guest image + GPL source bundle (strict: signed inputs only)
 #   sandbox-image  canonical agent sandbox image + source bundle

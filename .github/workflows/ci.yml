@@ -28,9 +28,9 @@ defaults:
 # `-tags integration`, so they are never built or run in CI.
 #
 # Leak guardrails (ADR 0003): every package's TestMain runs goleak, so `go test` below
-# fails on a leftover goroutine. The bench/soak gate needs Hyper-V, which hosted runners
-# lack; its 24 h release run and ~1 h main run happen on self-hosted hardware (see
-# bench/soak/README.md). Only its unit and fuzz tests run here.
+# fails on a leftover goroutine. The bench/soak gate takes longer than a hosted job may; its
+# 24 h release run and ~1 h main run happen on our own hardware (see bench/soak/README.md).
+# Only its unit and fuzz tests run here. installed.yml boots VMs, from a published release.
 jobs:
   test:
     name: vet, gofmt, test -race

@@ -10,7 +10,9 @@ The same command can run by hand:
 | [bench/compose](../compose) | REQ-API-001 | `docker compose` up, build, healthcheck order, service DNS, a bind mount, a named volume, down |
 | [bench/compat-tools](../compat-tools) | REQ-API-002, REQ-API-003 | Testcontainers (Go, Python, Node, Java, .NET), the Docker SDKs for Go and Python, the Dev Containers CLI |
 
-GitHub's hosted runners cannot start a Hyper-V VM, so these suites cannot run in CI.
+CI does not run these suites on a commit. The `Installed release` workflow
+(`.github/workflows/installed.yml`) runs the first two against a published release, on a
+GitHub-hosted `windows-2025` runner, which can start a Hyper-V VM (seen 2027-01-02).
 
 ## Setting it up
 

@@ -122,9 +122,11 @@ jobs:
           Get-WinEvent -LogName Microsoft-Windows-Hyper-V-Compute-Admin -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
           Get-ChildItem "$env:USERPROFILE\hb-installed" -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "== $($_.FullName)"; Get-Content $_ -Tail 40 }
 
+      # The broker holds the sandbox image's files open until it stops (docs/install.md).
       - name: Uninstall
         if: always()
         run: |
+          Stop-Service hyperbutler-broker -ErrorAction SilentlyContinue
           $dir = (Resolve-Path msi).Path
           foreach ($f in "hyperbutler-$env:TAG-sandbox-windows-amd64.msi", "hyperbutler-$env:TAG-windows-amd64.msi") {
             $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/x', "$dir\$f", '/qn', '/norestart'

@@ -137,3 +137,12 @@ answers:
 - Revisit if GitHub offers hosted runners with nested Hyper-V for Windows, or if
   hyperbutler gets a second maintainer machine that a shared, isolated runner would serve
   better.
+
+## Update, 2027-01-02: hosted runners can start the VM
+
+The Context says that GitHub's hosted Windows runners cannot start a Hyper-V VM. On 2027-01-02
+`windows-2025` runners did: `.github/workflows/installed.yml` installs a published release there and
+runs compat, Compose, a sandbox task and the MCP server against it, by hand or from a branch named
+`ci/installed*`. It runs no pull request's code. The nightly run stays as decided: it tests `main`
+before a release, runs compat-tools too, and on Windows 11, which is what we support. Whether it
+should move to a hosted runner is open.

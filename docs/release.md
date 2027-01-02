@@ -680,6 +680,11 @@ The sandbox image (ADR 0009) contains GPL and LGPL code from Debian, and these a
      says, and start a session through the broker service. A draft's assets are not public,
      so the download itself is first seen working when the release is published: run `hyperbutler
      sandbox install` right after, and if it fails, delete the release and tag a new version.
+     Also right after, run the `Installed release` workflow on the tag (`gh workflow run
+     installed.yml -f tag=vX.Y.Z`): it installs both MSIs on a clean Windows machine and uses
+     docker, Compose, an agent sandbox task and MCP there. It is Windows Server with an account
+     that UAC does not apply to, so it does not replace the two checks above, nor ADR 0016's from
+     an administrator's terminal.
 5. Write the release notes: what changed, the measured status, and the known gaps.
 6. Publish the draft.
 7. The winget manifest: copy the previous version's folder under `dist/winget/`, set the

@@ -9,5 +9,5 @@
 //
 //	mem-idle -hyperbutler hyperbutler.exe -home %TEMP%\hb-bench -image-dir DIR -docker docker.exe
 //
-// It needs Hyper-V, so it does not run in GitHub-hosted CI; see README.md.
+// It needs Hyper-V and a machine of known speed, so it does not run in CI; see README.md.
 package main

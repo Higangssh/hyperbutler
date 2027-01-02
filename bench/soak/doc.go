@@ -17,5 +17,5 @@
 //	     -image-tar busybox-image.tar -share-dir DIR -duration 24h -warmup 1h -out soak.csv
 //	soak -judge soak.csv -warmup 1h    # re-judge a recorded run
 //
-// It needs a hypervisor, so it does not run in GitHub-hosted CI; see README.md.
+// It runs for hours and needs a hypervisor, so it does not run in CI; see README.md.
 package main

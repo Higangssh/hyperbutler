@@ -235,6 +235,8 @@ The adversarial review of the drafted decision on 2026-10-30 raised nine finding
   hint flags are not documented by Microsoft for third-party use. They were found in hcsshim's
   generated schema. A Windows update could change them, so CI on real Windows hardware must
   cover them. Hosted runners have no nested Hyper-V, so this is a manual or self-hosted gate.
+  (2027-01-02: GitHub's `windows-2025` runners start our VM; `installed.yml` uses a release on
+  one. They are Windows Server on shared hardware, so the gate on real hardware stays.)
 - **Small Windows API surface:** `computecore.dll`, `virtdisk.dll` and hvsock. There is no
   QEMU, so no GPL binary ships in the host package.
 - **Microsoft dependency:** Microsoft controls HCS behaviour, and WSL is its main consumer. A
