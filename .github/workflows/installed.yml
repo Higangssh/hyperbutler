@@ -90,9 +90,9 @@ jobs:
           $f = "$env:ProgramFiles\Docker\cli-plugins\docker-compose.exe"
           if (Test-Path $f) { Remove-Item $f; "removed $f" }
 
-      # A step runs in a job object of the runner that does not let processes go, and a detached
-      # sandbox task refuses to depend on one. A user's terminal has no such job, so the test
-      # runs as a scheduled task in the runner's desktop session.
+      # A step runs in a job object of the runner that does not let processes go, as a scheduled
+      # task does in one of its own, and a detached sandbox task refuses to depend on one. What a
+      # user opens from the desktop has none, so Explorer opens the test, as a double-click would.
       - name: Use it
         run: |
           $ErrorActionPreference = 'Stop'
@@ -105,14 +105,13 @@ jobs:
             "& powershell -NoProfile -ExecutionPolicy Bypass -File bench\installed\run.ps1 -Work $(Quote $work) *> $(Quote $log)"
             "Set-Content $(Quote $code) `$LASTEXITCODE"
           ) | Set-Content -Encoding utf8BOM "$env:RUNNER_TEMP\use.ps1"
-          $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$env:RUNNER_TEMP\use.ps1`""
-          $user = New-ScheduledTaskPrincipal -UserId (whoami) -LogonType Interactive -RunLevel Highest
-          Register-ScheduledTask hb-installed -Action $action -Principal $user | Out-Null
-          Start-ScheduledTask hb-installed
+          Set-Content -Encoding ascii "$env:RUNNER_TEMP\use.cmd" '@powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0use.ps1"'
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { throw 'no desktop: Explorer is not running' }
+          Start-Process explorer.exe "$env:RUNNER_TEMP\use.cmd"
           $end = (Get-Date).AddMinutes(25)
           while (-not (Test-Path $code) -and (Get-Date) -lt $end) { Start-Sleep 3 }
           if (Test-Path $log) { Get-Content $log }
-          if (-not (Test-Path $code)) { Get-ScheduledTaskInfo hb-installed | Format-List; throw 'the test did not end' }
+          if (-not (Test-Path $code)) { throw 'the test did not end' }
           Start-Sleep 1
           exit [int](Get-Content $code -TotalCount 1)
 
